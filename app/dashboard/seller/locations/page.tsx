@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Download, Loader2, RefreshCw, X } from "lucide-react";
 import { SellerShell, Empty, field, fieldStyle, type SellerMeta } from "@/components/seller/SellerShell";
 import { apiGet, apiPost, ApiError } from "@/lib/client/api";
+import { ActionPlan } from "@/components/seller/ActionPlan";
 
 interface Issues { lowAvailability: number; inactive: number; belowSales: number }
 interface City { cityId: number; name: string; active: number; trial: number; inactive: number; eligible: number; darkstores: number; activeChange: number | null }
@@ -86,7 +87,7 @@ function RankCheck({ brandId, platform, facilityId, onDone }: { brandId: string;
     try {
       const list = keywords.split(",").map((k) => k.trim()).filter(Boolean);
       const r = await apiPost<{ connectionId: string; since: number }>(`/api/seller/locations/rank-check?${q}`, { facilityId, location, keywords: list });
-      setNote({ ok: true, text: `Searching blinkit.com at "${location}" for ${list.length} keywords (about ${Math.ceil(list.length * 11 / 60) + 1} min)…` });
+      setNote({ ok: true, text: `Searching blinkit.com at "${location}" for ${list.length} keywords (about ${Math.ceil(list.length * 15 / 60) + 1} min)…` });
       // Poll the connection's sync until this run has finished, then reload the ranks.
       for (let i = 0; i < 60; i++) {
         await new Promise((res) => setTimeout(res, 10_000));
@@ -388,10 +389,24 @@ function LocationsView({ brandId, platform, meta, version }: { brandId: string; 
   );
 }
 
+function LocationsTabs(ctx: { brandId: string; platform: string; meta: SellerMeta; version: number }) {
+  const [view, setView] = useState<"stores" | "plan">("stores");
+  return (
+    <div className="space-y-4">
+      <div className="flex gap-1 border-b" style={{ borderColor: "var(--border)" }}>
+        {([["stores", "Dark stores"], ["plan", "Action plan"]] as const).map(([k, l]) => (
+          <button key={k} onClick={() => setView(k)} className="-mb-px border-b-2 px-3 py-2 text-[13px] font-semibold" style={{ borderColor: view === k ? "var(--accent)" : "transparent", color: view === k ? undefined : "var(--muted)" }}>{l}</button>
+        ))}
+      </div>
+      {view === "stores" ? <LocationsView {...ctx} /> : <ActionPlan brandId={ctx.brandId} platform={ctx.platform} />}
+    </div>
+  );
+}
+
 export default function SellerLocationsPage() {
   return (
     <SellerShell title="Locations" subtitle="Every city and dark store you sell in on Blinkit: which products are live, inactive or ready to launch, and how each one tracks its expansion targets.">
-      {(ctx) => <LocationsView {...ctx} />}
+      {(ctx) => <LocationsTabs {...ctx} />}
     </SellerShell>
   );
 }

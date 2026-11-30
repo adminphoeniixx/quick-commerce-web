@@ -350,9 +350,9 @@ class SyncBody(BaseModel):
 PLATFORM_TITLES = {"blinkit": "Blinkit", "blinkit-ads": "Blinkit Ads"}
 DEFAULT_STEP_SECONDS = 25  # estimate per report until real durations are known
 IMPORT_SECONDS = 15        # time the QCP app needs to save the files afterwards
-# blinkit.com search ≈ 11s per keyword (8s guard pause + page load until results arrive); Seller Hub listing SEO ≈ 70s.
+# blinkit.com search ≈ 15s per keyword (12s guard pause + page load until results arrive); Seller Hub listing SEO ≈ 70s.
 STEP_SECONDS = {
-    "search_seo": lambda body: 11 * len(body.search.keywords) if body.search else DEFAULT_STEP_SECONDS,
+    "search_seo": lambda body: 15 * len(body.search.keywords) if body.search else DEFAULT_STEP_SECONDS,
     "listing_seo": lambda body: 70,
     "location_analytics": lambda body: 3600,  # ≈130 cities, ≈830 calls: 51 min live in the Docker image
 }

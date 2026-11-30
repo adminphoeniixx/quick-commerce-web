@@ -19,6 +19,7 @@ Sales, orders, products, inventory, availability and pricing in one dashboard.
 8. [Project structure](#8-project-structure)
 
 Reports, background tasks and SMTP email (setup, worker, scheduler, dry-run): [docs/REPORTS.md](docs/REPORTS.md).
+Alerts and the dark store action plan (AI agent): [docs/ALERTS_AND_ACTION_PLAN.md](docs/ALERTS_AND_ACTION_PLAN.md).
 
 ---
 

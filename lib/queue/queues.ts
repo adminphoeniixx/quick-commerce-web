@@ -48,4 +48,4 @@ export interface GrowthJobData { planId?: string; sweep?: boolean; learnOrgId?: 
 // "report-generate" {runId}, "email-send" {emailId}; repeatable "report-scheduler" (every minute) and
 // "report-maintenance" (hourly) carry no data. jobId = the row's idempotency key, so BullMQ itself
 // refuses a duplicate while the first one is queued or running.
-export interface ReportsJobData { runId?: string; emailId?: string }
+export interface ReportsJobData { runId?: string; emailId?: string; orgId?: string; brandId?: string; platformId?: number; connectionId?: string }

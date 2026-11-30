@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  LayoutDashboard, ShoppingBag, Package, Boxes, Tag, Radar, Search, FileBarChart, Plug, UploadCloud, Users, Settings, Moon, Sun, Megaphone,
+  LayoutDashboard, ShoppingBag, Package, Boxes, Tag, Radar, Search, FileBarChart, Plug, UploadCloud, Users, Settings, Moon, Sun, Megaphone, Bell,
 } from "lucide-react";
 import { useTheme } from "next-themes";
 import { useEffect, useState } from "react";
@@ -18,6 +18,7 @@ const NAV = [
   { icon: Tag, label: "Pricing", href: "/dashboard/pricing" },
   { icon: Radar, label: "Share of voice", href: "/dashboard/visibility" },
   { icon: Search, label: "Keywords", href: "/dashboard/keywords" },
+  { icon: Bell, label: "Alerts", href: "/dashboard/alerts" },
   { icon: FileBarChart, label: "Reports & exports", href: "/dashboard/reports" },
   { icon: Plug, label: "Connections", href: "/dashboard/connections" },
   { icon: UploadCloud, label: "Import center", href: "/dashboard/imports" },

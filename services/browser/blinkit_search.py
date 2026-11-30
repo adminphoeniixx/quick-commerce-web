@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
 MAX_KEYWORDS = 10
-PAUSE_S = 8
+PAUSE_S = 12  # between keyword searches on blinkit.com (8s led to HTTP 429 right after a long Seller Hub run)
 MAX_RESULTS = 36
 HOME = "https://blinkit.com/"
 IST = timezone(timedelta(hours=5, minutes=30))

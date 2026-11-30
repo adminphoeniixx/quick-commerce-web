@@ -96,13 +96,24 @@ async function enqueue(name: "report-generate" | "email-send", data: { runId?: s
 }
 
 /** BullMQ processor for the reports queue: permanent failures stop BullMQ retrying. */
-export async function processReportsJob(name: string, data: { runId?: string; emailId?: string }) {
+export async function processReportsJob(name: string, data: { runId?: string; emailId?: string; orgId?: string; brandId?: string; platformId?: number; connectionId?: string }) {
   try {
     // BullMQ stores the return value as JSON: return small plain objects (no BigInt rows).
     if (name === "report-generate") { const r = await generateReportRun(BigInt(data.runId!)); return { runId: r.id.toString(), status: r.status }; }
     if (name === "email-send") { const e = await sendEmailJob(BigInt(data.emailId!)); return { emailId: e.id.toString(), status: e.status }; }
     if (name === "report-scheduler") return await runDueSchedules();
     if (name === "report-maintenance") return await reportMaintenance();
+    if (name === "alerts-evaluate") return await (await import("@/lib/alerts/evaluate")).evaluateAllOrgs();
+    if (name === "alerts-digest") return await sendAlertDigests();
+    if (name === "area-rank-rerun") {
+      const { rerunRecentAreaRanks } = await import("@/lib/seller/area-rank");
+      return { done: await rerunRecentAreaRanks(BigInt(data.connectionId!)) };
+    }
+    if (name === "expansion-build") {
+      const { buildExpansionPlan } = await import("@/lib/expansion/service");
+      const r = await buildExpansionPlan(BigInt(data.orgId!), BigInt(data.brandId!), Number(data.platformId));
+      return { runId: r?.id.toString() ?? null, status: r?.status ?? "no-data" };
+    }
     throw new TaskError("unknown_job", `Unknown reports job ${name}`, false);
   } catch (e) {
     if (!isRetryable(e)) throw new UnrecoverableError(`${(e as { code?: string }).code ?? "error"}: ${(e as Error).message}`);
@@ -211,6 +222,18 @@ export async function sendEmailJob(emailId: bigint): Promise<EmailJob> {
   const task = email.taskJobId ? await startTask(email.taskJobId) : null;
   const attempts = email.attempts + 1;
   try {
+    // Alert digest: no report, the body is built from the alerts linked to this email.
+    if (!email.reportRunId && email.idempotencyKey.startsWith("alert-digest:")) {
+      const { digestContent, markDigestSent } = await import("@/lib/alerts/digest");
+      const d = await digestContent(email.id, email.orgId);
+      if (!d) throw new TaskError("digest_empty", "No alerts are linked to this digest", false);
+      const res = await sendReportMail({ to: email.to as string[], cc: email.cc as string[], bcc: email.bcc as string[], subject: d.subject, text: d.text, html: d.html });
+      const sent = await prisma.emailJob.update({ where: { id: emailId }, data: { status: "sent", subject: d.subject, sentAt: new Date(), messageId: res.messageId.slice(0, 250), smtpResponse: res.response, errorCode: null, failureReason: null, nextRetryAt: null } });
+      await markDigestSent(email.id);
+      if (task) await completeTask(task, { messageId: res.messageId, dryRun: res.dryRun });
+      logger.info("alerts.digest_sent", { emailId, dryRun: res.dryRun });
+      return sent;
+    }
     const run = email.reportRun;
     if (!run || run.status !== "completed" || !run.fileKey) throw new TaskError("report_missing", "The report file is missing or the report did not complete", false);
     const content = await readFile(filePath(run.fileKey)).catch(() => { throw new TaskError("report_file_missing", "The report file no longer exists (expired or deleted)", false); });
@@ -242,6 +265,19 @@ export async function sendEmailJob(emailId: bigint): Promise<EmailJob> {
     logger.warn("reports.email_failed", { emailId, code: (err as { code: string }).code, retryable, final: last });
     throw err;
   }
+}
+
+/** 9 AM: create each org's alert digest and queue it like a report email (TaskJob + retries). */
+export async function sendAlertDigests(now = new Date()) {
+  const { createDigests } = await import("@/lib/alerts/digest");
+  const jobs = await createDigests(now);
+  for (const email of jobs) {
+    if (email.status === "sent") continue;
+    const { task } = await createTask({ name: "email.send", idempotencyKey: email.idempotencyKey, orgId: email.orgId, input: { emailId: email.id, digest: true }, maxAttempts: email.maxAttempts });
+    if (!email.taskJobId) await prisma.emailJob.update({ where: { id: email.id }, data: { taskJobId: task.id } });
+    await enqueue("email-send", { emailId: email.id.toString() }, `email-${email.id}`);
+  }
+  return { digests: jobs.length };
 }
 
 /** Admin retry: a failed email gets a fresh attempt budget and is queued again. */
@@ -326,5 +362,7 @@ export async function registerReportJobs() {
   const q = reportsQueue();
   await q.add("report-scheduler", {}, { jobId: "report-scheduler", repeat: { pattern: "* * * * *" }, attempts: 1, removeOnComplete: { count: 20 }, removeOnFail: { count: 50 } });
   await q.add("report-maintenance", {}, { jobId: "report-maintenance", repeat: { pattern: "17 * * * *" }, attempts: 1, removeOnComplete: { count: 20 }, removeOnFail: { count: 50 } });
+  await q.add("alerts-evaluate", {}, { jobId: "alerts-evaluate", repeat: { pattern: "23 * * * *" }, attempts: 1, removeOnComplete: { count: 20 }, removeOnFail: { count: 50 } });
+  await q.add("alerts-digest", {}, { jobId: "alerts-digest", repeat: { pattern: process.env.ALERT_DIGEST_CRON ?? "0 9 * * *", tz: DEFAULT_TZ }, attempts: 1, removeOnComplete: { count: 20 }, removeOnFail: { count: 50 } });
   return true;
 }
