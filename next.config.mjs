@@ -2,6 +2,8 @@
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  // pdfkit reads its font files from node_modules at runtime; bundling would break those paths.
+  serverExternalPackages: ["pdfkit"],
   // Standard URL password managers (e.g. Chrome's "Change password") open.
   async redirects() {
     return [{ source: "/.well-known/change-password", destination: "/dashboard/settings/security", permanent: false }];

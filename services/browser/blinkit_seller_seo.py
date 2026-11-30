@@ -20,6 +20,11 @@ BASE = "https://seller.blinkit.com"
 API = "/seller-hub/api"
 LANDING = BASE + "/dashboard/performance?performance=product_expansion"
 THROTTLE_S = 0.6
+# With several calls in flight, request STARTS are still spaced at least this far apart (shared by
+# all tasks). Measured on a real seller account: HTTP 429 at ~2 requests/s (4 in flight, no gap,
+# after 56s) and again at 1 request/s (after 243s); the sequential collector ran at ~0.5/s for 29
+# minutes without one. So the rate stays ~0.5/s; concurrency only hides each call's network wait.
+MIN_START_GAP_S = 2.0
 MAX_PAGES = 30  # hard stop for any paginated list
 # Request headers the Seller Hub SPA attaches to its own API calls; reused, never stored.
 AUTH_HEADERS = ("access_token", "x-api-key", "x-gr-seller-id", "app_client")
@@ -42,10 +47,35 @@ class SellerError(Exception):
 
 
 class SellerApi:
-    def __init__(self, page):
+    """Calls Seller Hub JSON endpoints from the logged-in page.
+
+    concurrency > 1 lets callers run that many requests at once (asyncio tasks), but request starts
+    stay at least MIN_START_GAP_S apart across all of them. Any stop (login gone, block, second HTTP 429) is shared: the other
+    in-flight tasks raise the same error instead of carrying on, and a first 429 pauses everyone.
+    """
+
+    def __init__(self, page, concurrency: int = 1):
         self.page = page
         self.headers: dict | None = None
         self.calls = 0
+        self._slots = asyncio.Semaphore(max(1, concurrency))
+        self._auth_lock = asyncio.Lock()
+        self._halt: SellerError | None = None
+        self._paused_until = 0.0
+        self._rate_limited = False
+        self._gap = MIN_START_GAP_S if concurrency > 1 else 0.0
+        self._next_start = 0.0
+
+    async def _ensure_auth(self, stale: dict | None = None) -> None:
+        """Log in once for all tasks; `stale` = the headers that just got a 401/403."""
+        async with self._auth_lock:
+            if self.headers is None or self.headers is stale:
+                await self.authenticate()
+
+    def _stop(self, e: SellerError) -> SellerError:
+        if e.code != "api_error":
+            self._halt = e
+        return e
 
     async def authenticate(self) -> None:
         page = self.page
@@ -70,15 +100,31 @@ class SellerApi:
             page.remove_listener("request", on_request)
 
     async def call(self, path: str, body: dict | None = None, params: dict | None = None):
-        if not self.headers:
-            await self.authenticate()
+        async with self._slots:
+            return await self._call(path, body, params)
+
+    async def _call(self, path: str, body: dict | None, params: dict | None):
+        if self._halt:
+            raise self._halt
+        try:
+            await self._ensure_auth()
+        except SellerError as e:
+            raise self._stop(e)
         url = API + path + (("?" + urlencode(params)) if params else "")
-        reauthed, last, rate_limited = False, "no response", False
+        reauthed, last = False, "no response"
         for attempt in range(4):
-            await asyncio.sleep(THROTTLE_S)
+            await asyncio.sleep(max(THROTTLE_S, self._paused_until - time.time()))
+            if self._gap:  # reserve the next start slot, then wait for it
+                now = time.time()
+                start = max(now, self._next_start)
+                self._next_start = start + self._gap
+                await asyncio.sleep(start - now)
+            if self._halt:
+                raise self._halt
             self.calls += 1
+            sent = self.headers
             try:
-                r = await self.page.evaluate(FETCH_JS, [url, body, self.headers])
+                r = await self.page.evaluate(FETCH_JS, [url, body, sent])
             except Exception as e:
                 last = str(e).splitlines()[0][:120]
                 await asyncio.sleep(3 * (attempt + 1))
@@ -86,17 +132,21 @@ class SellerApi:
             status = r["status"]
             if status in (401, 403):
                 if reauthed:
-                    raise SellerError("login_required", "Blinkit Seller Hub session expired; log in again")
+                    raise self._stop(SellerError("login_required", "Blinkit Seller Hub session expired; log in again"))
                 reauthed = True
-                await self.authenticate()
+                try:
+                    await self._ensure_auth(stale=sent)
+                except SellerError as e:
+                    raise self._stop(e)
                 continue
             if status == 429:
-                # Blinkit says "too many requests": wait once, then stop the whole run (QCP pauses
-                # this connection for a day). Hammering through a 429 is how accounts get blocked.
-                if rate_limited:
-                    raise SellerError("rate_limited", "Blinkit said too many requests (HTTP 429); stopped to protect the account")
-                rate_limited = True
-                await asyncio.sleep(60)
+                # Blinkit says "too many requests": every task waits a minute once, then a second 429
+                # stops the whole run (QCP pauses this connection for a day). Hammering through a 429
+                # is how accounts get blocked.
+                if self._rate_limited:
+                    raise self._stop(SellerError("rate_limited", "Blinkit said too many requests (HTTP 429); stopped to protect the account"))
+                self._rate_limited = True
+                self._paused_until = time.time() + 60
                 continue
             if status >= 500:
                 last = f"HTTP {status}"

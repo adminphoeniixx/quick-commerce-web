@@ -7,6 +7,7 @@ import type { ImportSource } from "@prisma/client";
 import type { NormalizedAvailabilityRow, RowError } from "./contracts";
 import { skuMap, makeListingResolver, makeCityResolver } from "./resolve";
 import { createImportJob, finalizeImportJob, type CoreResult } from "./job";
+import { DB_PARALLEL, mapLimit } from "@/lib/util/map-limit";
 
 export interface AvailCtx {
   orgId: bigint; brandId: bigint; platformSlug: PlatformSlug; source: ImportSource; fileName?: string;
@@ -43,12 +44,11 @@ export async function ingestAvailabilityCore(
   const cityOf = makeCityResolver();
   let ok = 0;
 
-  for (const row of merged) {
+  await mapLimit(merged, DB_PARALLEL, async (row) => {
     const skuId = codes.get(row.skuCode);
-    if (!skuId) { errors.push({ row: 0, message: `Unknown SKU code: ${row.skuCode}` }); continue; }
+    if (!skuId) { errors.push({ row: 0, message: `Unknown SKU code: ${row.skuCode}` }); return; }
     try {
-      const listingId = await listingOf(skuId);
-      const cityId = await cityOf(row.cityName);
+      const [listingId, cityId] = await Promise.all([listingOf(skuId), cityOf(row.cityName)]);
       const availabilityPct = Math.round((100 * row.storesInStock / row.storesTotal) * 100) / 100;
       const isOos = row.storesInStock === 0;
       await prisma.availabilitySnapshot.upsert({
@@ -58,7 +58,7 @@ export async function ingestAvailabilityCore(
       });
       ok++;
     } catch { errors.push({ row: 0, message: `Failed to write ${row.skuCode}@${row.cityName}` }); }
-  }
+  });
   return { rowsOk: ok, rowsFailed: errors.length, duplicatesMerged: duplicates, errors };
 }
 

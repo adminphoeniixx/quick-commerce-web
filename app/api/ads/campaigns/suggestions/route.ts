@@ -23,8 +23,7 @@ export const GET = handler(async (req) => {
   if (!cached || cached.expires <= Date.now()) {
     await rateLimit(`ads-campaign-suggestions:${scope.orgId}`, 12, 3600);
     const value = (async () => {
-      const rows = await adsCampaigns(scope, range);
-      const daily = await prisma.adCampaignDaily.findMany({ where: { brandId: scope.brandId, platformId: scope.platformId, date: { gte: range.from, lte: range.to } }, select: { campaignId: true, date: true, spend: true, totalSales: true, totalQty: true, impressions: true }, orderBy: { date: "asc" } });
+      const [rows, daily] = await Promise.all([adsCampaigns(scope, range), prisma.adCampaignDaily.findMany({ where: { brandId: scope.brandId, platformId: scope.platformId, date: { gte: range.from, lte: range.to } }, select: { campaignId: true, date: true, spend: true, totalSales: true, totalQty: true, impressions: true }, orderBy: { date: "asc" } })]);
       const byCampaign = new Map<string, { date: string; spend: number; sales: number; qty: number; impressions: number }[]>();
       for (const day of daily) { const list = byCampaign.get(day.campaignId) ?? []; list.push({ date: day.date.toISOString().slice(0, 10), spend: Number(day.spend), sales: Number(day.totalSales), qty: day.totalQty, impressions: day.impressions }); byCampaign.set(day.campaignId, list); }
       const drafts = suggestCampaigns(rows.map((row) => ({ ...row, daily: byCampaign.get(row.campaignId) ?? [] })));

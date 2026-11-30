@@ -9,18 +9,19 @@ import { ingestCatalog, ingestInventory, ingestOrders, type ChannelCtx } from "@
 import { ingestAdReport, isAdReport, AD_REPORT_TYPES } from "@/lib/ads/ingest";
 import { ingestListingSeo } from "@/lib/seo/ingest";
 import { ingestSearch } from "@/lib/seo/search";
+import { ingestLocationAnalytics } from "@/lib/seller/locations";
 import { fetchReports, type FetchedReport, type SyncOptions } from "./browser";
 import { BLOCK_CODES, MIN_SCHEDULED_GAP_MS, SEARCH_BLOCK_CODES, pauseConnection, pauseMessage, pauseSearch, searchPauseMessage } from "./guard";
 import { createHash } from "node:crypto";
 
 const NEEDS_RECONNECT = new Set(["login_required"]); // blocks pause the connection instead (guard.ts)
 const REPORT_LABEL: Record<string, string> = {
-  product_listing: "Product list", stock_on_hand: "Stock on hand", listing_seo: "Listing SEO", search_seo: "blinkit.com search SEO",
+  product_listing: "Product list", stock_on_hand: "Stock on hand", listing_seo: "Listing SEO", search_seo: "blinkit.com search SEO", location_analytics: "Location analytics",
   ads_account: "Ad account", ads_campaigns: "Ad campaigns", ads_daily: "Daily ad performance", ads_keywords: "Keyword performance",
 };
-export type SyncTrigger = "connect" | "manual" | "retry" | "scheduled";
+export type SyncTrigger = "connect" | "manual" | "retry" | "scheduled" | "locations";
 
-async function storeReport(ctx: ChannelCtx, r: FetchedReport, trigger: SyncTrigger): Promise<{ ok: boolean; changed: boolean; orders: number; label: string }> {
+async function storeReport(ctx: ChannelCtx, r: FetchedReport, trigger: SyncTrigger, searchFacilityId: number | null = null): Promise<{ ok: boolean; changed: boolean; orders: number; label: string }> {
   const label = REPORT_LABEL[r.type] ?? `Sales ${r.range}`;
   if (r.status !== "ok" || !r.data) {
     await prisma.channelReport.create({
@@ -59,9 +60,14 @@ async function storeReport(ctx: ChannelCtx, r: FetchedReport, trigger: SyncTrigg
     }
     if (r.type === "listing_seo" || r.type === "search_seo") {
       const payload = JSON.parse(file.toString("utf8"));
-      const res = r.type === "listing_seo" ? await ingestListingSeo(ctx, payload) : await ingestSearch(ctx, payload);
+      const res = r.type === "listing_seo" ? await ingestListingSeo(ctx, payload) : await ingestSearch(ctx, payload, searchFacilityId);
       const rows = "products" in res ? res.products : res.rows;
       await prisma.channelReport.update({ where: { id: report.id }, data: { rowsTotal: rows, rowsImported: rows } });
+      return { ok: true, changed: true, orders: 0, label };
+    }
+    if (r.type === "location_analytics") {
+      const res = await ingestLocationAnalytics(ctx, JSON.parse(file.toString("utf8")));
+      await prisma.channelReport.update({ where: { id: report.id }, data: { rowsTotal: res.products, rowsImported: res.products } });
       return { ok: true, changed: true, orders: 0, label };
     }
     if (r.type === "stock_on_hand") {
@@ -99,14 +105,14 @@ async function storeReport(ctx: ChannelCtx, r: FetchedReport, trigger: SyncTrigg
 }
 
 /** Stores and imports fetched reports (catalog first), then refreshes dashboard rollups. */
-export async function importReports(ctx: ChannelCtx, reports: FetchedReport[], trigger: SyncTrigger) {
+export async function importReports(ctx: ChannelCtx, reports: FetchedReport[], trigger: SyncTrigger, searchFacilityId: number | null = null) {
   // Seller: catalog → inventory → sales. Ads: account (city names) → campaigns → daily → keywords.
   // SEO after sales/catalog: search SEO reads the listing snapshot (city coverage) at query time.
   const SEO_RANK: Partial<Record<FetchedReport["type"], number>> = { product_listing: 0, stock_on_hand: 1, listing_seo: 3, search_seo: 4 };
   const rank = (t: FetchedReport["type"]) => isAdReport(t) ? 10 + AD_REPORT_TYPES.indexOf(t) : SEO_RANK[t] ?? 2;
   const ordered = [...reports].sort((a, b) => rank(a.type) - rank(b.type));
   const results = [];
-  for (const r of ordered) results.push(await storeReport(ctx, r, trigger));
+  for (const r of ordered) results.push(await storeReport(ctx, r, trigger, searchFacilityId));
   // Ad data has no sales rollup; only seller reports change AnalyticsDaily.
   if (results.some((result, index) => result.changed && ["sales_summary", "product_listing", "stock_on_hand"].includes(ordered[index].type))) await aggregateBrand(ctx.orgId, ctx.brandId);
   return results;
@@ -134,7 +140,7 @@ export async function runBrowserSync(connectionId: bigint, trigger: SyncTrigger,
   // However often a schedule's cron fires, a scheduled sync runs at most every MIN_SCHEDULED_GAP_MS.
   if (trigger === "scheduled") {
     const recent = await prisma.syncJob.findFirst({
-      where: { orgId: c.orgId, platformId: c.platformId, jobType: { endsWith: "_sync" }, startedAt: { gte: new Date(Date.now() - MIN_SCHEDULED_GAP_MS) } },
+      where: { orgId: c.orgId, platformId: c.platformId, jobType: { endsWith: "_sync", not: "locations_sync" }, startedAt: { gte: new Date(Date.now() - MIN_SCHEDULED_GAP_MS) } },
       select: { id: true },
     });
     if (recent) return "skipped: synced recently (scheduled syncs run at most every 6 hours)";
@@ -160,7 +166,7 @@ export async function runBrowserSync(connectionId: bigint, trigger: SyncTrigger,
     }
 
     // Catalog first so products carry full details before order lines reference them.
-    const results = await importReports({ orgId: c.orgId, brandId: c.brandId, platformId: c.platformId }, out.reports, trigger);
+    const results = await importReports({ orgId: c.orgId, brandId: c.brandId, platformId: c.platformId }, out.reports, trigger, opts.search?.facilityId ?? null);
 
     const failed = results.filter((r) => !r.ok).map((r) => r.label);
     const orders = results.reduce((n, r) => n + r.orders, 0);
@@ -182,6 +188,8 @@ export async function runBrowserSync(connectionId: bigint, trigger: SyncTrigger,
     logger.info("browser_sync.completed", { connectionId: c.id.toString(), reports: results.length, failed: failed.length, orders });
     // Fresh Ads data: let the growth agents learn from any new bid changes / launches in it.
     if (okCount && c.platform.slug === "blinkit-ads") await import("@/lib/ads/growth-history").then((m) => m.scheduleHistoryLearning(c.orgId, c.brandId)).catch((error) => logger.error("growth.history_schedule_failed", { error }));
+    // Fresh dark-store data: refresh the area ranks the seller checked recently (runs after this sync, within the search budget).
+    if (okCount && trigger === "locations") void import("@/lib/seller/area-rank").then((m) => m.rerunRecentAreaRanks(c.id)).catch((error) => logger.error("area_rank.rerun_failed", { error }));
     return `ok: ${okCount}/${results.length} reports, ${orders} rows`;
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);

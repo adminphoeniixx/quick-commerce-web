@@ -110,8 +110,10 @@ export async function learnFromHistory(orgId: bigint, brandId: bigint) {
   }
 
   // Events: exact changes applied through QCP outside growth plans (plan outcomes are recorded separately), then CPM change points.
-  const applied = await prisma.adBidChange.findMany({ where: { brandId, platformId: ads.id, status: "APPLIED", growthPlanId: null, appliedAt: { gte: since } }, select: { id: true, campaignId: true, keyword: true, matchType: true, fromCpm: true, toCpm: true, beforeCpm: true, afterCpm: true, appliedAt: true } });
-  const planBids = await prisma.adBidChange.findMany({ where: { brandId, growthPlanId: { not: null }, appliedAt: { gte: since } }, select: { campaignId: true, keyword: true, matchType: true, appliedAt: true } });
+  const [applied, planBids] = await Promise.all([
+    prisma.adBidChange.findMany({ where: { brandId, platformId: ads.id, status: "APPLIED", growthPlanId: null, appliedAt: { gte: since } }, select: { id: true, campaignId: true, keyword: true, matchType: true, fromCpm: true, toCpm: true, beforeCpm: true, afterCpm: true, appliedAt: true } }),
+    prisma.adBidChange.findMany({ where: { brandId, growthPlanId: { not: null }, appliedAt: { gte: since } }, select: { campaignId: true, keyword: true, matchType: true, appliedAt: true } }),
+  ]);
   type Ev = { key: string; seriesKey: string; date: string; changePct: number; campaignId: string; keyword: string; matchType: string | null };
   const events: Ev[] = [], known = new Map<string, string[]>();
   const mark = (seriesKey: string, date: string) => known.set(seriesKey, [...(known.get(seriesKey) ?? []), date]);

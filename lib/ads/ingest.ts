@@ -5,6 +5,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import type { ChannelCtx } from "@/lib/channels/ingest";
+import { DB_PARALLEL, mapLimit } from "@/lib/util/map-limit";
 
 export const AD_REPORT_TYPES = ["ads_account", "ads_campaigns", "ads_daily", "ads_keywords"] as const;
 export type AdReportType = (typeof AD_REPORT_TYPES)[number];
@@ -60,7 +61,7 @@ export async function ingestAdCampaigns(ctx: ChannelCtx, p: J): Promise<number> 
   const list = (p.campaigns as J[]) ?? [];
   const details = (p.details ?? {}) as Record<string, J | null>;
   const cities = await cityNames(ctx);
-  for (const c of list) {
+  await mapLimit(list, DB_PARALLEL, async (c) => {
     const id = String(c.id);
     const d = details[id];
     const base = {
@@ -87,7 +88,7 @@ export async function ingestAdCampaigns(ctx: ChannelCtx, p: J): Promise<number> 
       create: { ...ctx, campaignId: id, ...base, details: {}, ...extra },
       update: { ...base, ...extra },
     });
-  }
+  });
   return list.length;
 }
 

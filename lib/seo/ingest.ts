@@ -3,6 +3,7 @@
 // Rule-based issues are computed here so the page and any export see the same list.
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { DB_PARALLEL, mapLimit } from "@/lib/util/map-limit";
 
 type J = Record<string, unknown>;
 export interface SeoCtx { orgId: bigint; brandId: bigint; platformId: number }
@@ -73,12 +74,14 @@ export async function ingestListingSeo(ctx: SeoCtx, p: J): Promise<{ products: n
   const period = typeof p.period === "string" ? p.period : null;
   const snapshotDate = new Date(`${istToday()}T00:00:00.000Z`);
   let n = 0;
+  const seenPids = new Set<string>();
 
-  for (const row of expansion) {
+  await mapLimit(expansion, DB_PARALLEL, async (row) => {
     const d = (row.detail ?? {}) as J, m = (row.metric ?? {}) as J, t = (row.metric_target ?? {}) as J;
     const loc = (row.locations ?? {}) as J, stores = (loc.darkstores ?? {}) as J, cities = (loc.cities ?? {}) as J;
     const pid = str(d.product_id);
-    if (!pid) continue;
+    if (!pid || seenPids.has(pid)) return; // parallel upserts of one product would race on the unique key
+    seenPids.add(pid);
     const prod = products[pid] ?? {};
     const attrs = ((prod.attributes as J[]) ?? []);
     // Attributes match on id; key (internal name) / name (label) are fallbacks for older payloads.
@@ -135,6 +138,6 @@ export async function ingestListingSeo(ctx: SeoCtx, p: J): Promise<{ products: n
       update: { ...v, ...json },
     });
     n++;
-  }
+  });
   return { products: n, snapshotDate: snapshotDate.toISOString().slice(0, 10) };
 }

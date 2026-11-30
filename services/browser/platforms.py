@@ -289,6 +289,8 @@ class Blinkit(Platform):
             steps.append(("search_seo", search.location or None, label, lambda: self.search_seo(page, search.keywords, search.location)))
         if getattr(body, "seo", True):
             steps.append(("listing_seo", None, "Listing SEO (content, stores, availability)", lambda: self.listing_seo(page, fatal=not searching)))
+        if getattr(body, "locations", False):
+            steps.append(("location_analytics", None, "Location analytics (cities, dark stores)", lambda: self.location_analytics(page)))
         if body.catalog:
             steps.append(("product_listing", None, "Product list (catalog)", lambda: self.download_catalog(page)))
         if body.inventory:
@@ -306,6 +308,15 @@ class Blinkit(Platform):
             code = e.code if fatal or e.code != "login_required" else "seller_login_required"
             raise SyncError(code, "Listing SEO needs the Blinkit seller login (reconnect on Connections)" if code == "seller_login_required" else str(e))
         return "listing_seo.json", json.dumps(payload, ensure_ascii=False).encode()
+
+    async def location_analytics(self, page: Page) -> tuple[str, bytes]:
+        """Seller Hub Location analytics: per city and dark store (blinkit_seller_locations.py)."""
+        import blinkit_seller_locations as loc
+        try:
+            payload = await loc.collect_location_analytics(loc.SellerApi(page, loc.CONCURRENCY))
+        except loc.SellerError as e:
+            raise SyncError(e.code, str(e))
+        return "location_analytics.json", json.dumps(payload, ensure_ascii=False).encode()
 
     async def search_seo(self, page: Page, keywords: list[str], location: str) -> tuple[str, bytes]:
         """blinkit.com search results for the brand's ad keywords (blinkit_search.py)."""

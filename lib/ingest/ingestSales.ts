@@ -7,6 +7,7 @@ import type { ImportSource } from "@prisma/client";
 import type { NormalizedSalesRow, RowError } from "./contracts";
 import { skuMap, makeListingResolver } from "./resolve";
 import { createImportJob, finalizeImportJob, type CoreResult } from "./job";
+import { DB_PARALLEL, mapLimit } from "@/lib/util/map-limit";
 
 export interface IngestContext {
   orgId: bigint; brandId: bigint; platformSlug: PlatformSlug; source: ImportSource; fileName?: string;
@@ -49,22 +50,28 @@ export async function ingestSalesCore(
   const errors: RowError[] = [...parsed.errors];
   const codes = await skuMap(ctx.brandId);
   const listingOf = makeListingResolver(platform.id);
+  const newSkus = new Map<string, Promise<bigint>>();
   let ok = 0;
 
-  for (const row of merged) {
+  await mapLimit(merged, DB_PARALLEL, async (row) => {
     let skuId = codes.get(row.skuCode);
     if (!skuId && row.productName) {
       // Order-level exports name the product: add it to the catalog instead of rejecting the row.
-      const sku = await prisma.sku.upsert({
-        where: { brandId_skuCode: { brandId: ctx.brandId, skuCode: row.skuCode } },
-        create: { brandId: ctx.brandId, skuCode: row.skuCode, name: row.productName, mrp: row.mrp, category: row.category },
-        update: {},
-        select: { id: true },
-      });
-      skuId = sku.id;
+      // One create per new code even when parallel rows (other dates) need it at the same time.
+      let pending = newSkus.get(row.skuCode);
+      if (!pending) {
+        pending = prisma.sku.upsert({
+          where: { brandId_skuCode: { brandId: ctx.brandId, skuCode: row.skuCode } },
+          create: { brandId: ctx.brandId, skuCode: row.skuCode, name: row.productName, mrp: row.mrp, category: row.category },
+          update: {},
+          select: { id: true },
+        }).then((sku) => sku.id);
+        newSkus.set(row.skuCode, pending);
+      }
+      skuId = await pending;
       codes.set(row.skuCode, skuId);
     }
-    if (!skuId) { errors.push({ row: 0, message: `Unknown SKU code: ${row.skuCode}` }); continue; }
+    if (!skuId) { errors.push({ row: 0, message: `Unknown SKU code: ${row.skuCode}` }); return; }
     try {
       const listingId = await listingOf(skuId);
       await prisma.dailyMetric.upsert({
@@ -74,7 +81,7 @@ export async function ingestSalesCore(
       });
       ok++;
     } catch { errors.push({ row: 0, message: `Failed to write ${row.skuCode}@${row.date}` }); }
-  }
+  });
   return { rowsOk: ok, rowsFailed: errors.length, duplicatesMerged: duplicates, errors };
 }
 

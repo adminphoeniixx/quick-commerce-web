@@ -13,7 +13,7 @@ export class ApiError extends Error {
   }
 }
 
-type Method = "GET" | "POST" | "PATCH" | "DELETE";
+type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 let refreshInFlight: Promise<boolean> | null = null;
 
 async function raw(method: Method, path: string, body?: unknown): Promise<Response> {
@@ -60,5 +60,6 @@ export const apiGet = <T = any>(p: string): Promise<T> => {
   return request;
 };
 export const apiPost = <T = any>(p: string, b?: unknown) => api<T>("POST", p, b);
+export const apiPut = <T = any>(p: string, b?: unknown) => api<T>("PUT", p, b);
 export const apiPatch = <T = any>(p: string, b?: unknown) => api<T>("PATCH", p, b);
 export const apiDelete = <T = any>(p: string, b?: unknown) => api<T>("DELETE", p, b);

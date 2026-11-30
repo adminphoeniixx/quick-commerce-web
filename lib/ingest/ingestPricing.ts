@@ -7,6 +7,7 @@ import type { NormalizedPricingRow, RowError } from "./contracts";
 import { skuMap, makeListingResolver, makeCityResolver } from "./resolve";
 import { createImportJob, finalizeImportJob, type CoreResult } from "./job";
 import type { IngestResult } from "./ingestAvailability";
+import { DB_PARALLEL, mapLimit } from "@/lib/util/map-limit";
 
 export interface PriceCtx {
   orgId: bigint; brandId: bigint; platformSlug: PlatformSlug; source: ImportSource; fileName?: string;
@@ -40,12 +41,11 @@ export async function ingestPricingCore(
   const cityOf = makeCityResolver();
   let ok = 0;
 
-  for (const row of merged) {
+  await mapLimit(merged, DB_PARALLEL, async (row) => {
     const skuId = codes.get(row.skuCode);
-    if (!skuId) { errors.push({ row: 0, message: `Unknown SKU code: ${row.skuCode}` }); continue; }
+    if (!skuId) { errors.push({ row: 0, message: `Unknown SKU code: ${row.skuCode}` }); return; }
     try {
-      const listingId = await listingOf(skuId);
-      const cityId = await cityOf(row.cityName);
+      const [listingId, cityId] = await Promise.all([listingOf(skuId), cityOf(row.cityName)]);
       await prisma.pricingSnapshot.upsert({
         where: { listingId_cityId_snapshotDate: { listingId, cityId, snapshotDate: new Date(row.date) } },
         create: { listingId, cityId, snapshotDate: new Date(row.date), sellingPrice: row.sellingPrice, mrp: row.mrp, discountPct: row.discountPct },
@@ -53,7 +53,7 @@ export async function ingestPricingCore(
       });
       ok++;
     } catch { errors.push({ row: 0, message: `Failed to write ${row.skuCode}@${row.cityName}` }); }
-  }
+  });
   return { rowsOk: ok, rowsFailed: errors.length, duplicatesMerged: duplicates, errors };
 }
 

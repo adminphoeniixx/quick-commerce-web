@@ -61,7 +61,7 @@ export async function checkSession(id: bigint, platform: string): Promise<{ ok: 
 export const deleteProfile = (id: bigint) => call(`/profiles/${id}`, { method: "DELETE" }).then(json<{ deleted: boolean }>);
 
 export interface FetchedReport {
-  type: "sales_summary" | "product_listing" | "stock_on_hand" | "listing_seo" | "search_seo" | "ads_account" | "ads_campaigns" | "ads_daily" | "ads_keywords" | "ads_bids" | "ads_campaign_action";
+  type: "sales_summary" | "product_listing" | "stock_on_hand" | "listing_seo" | "search_seo" | "location_analytics" | "ads_account" | "ads_campaigns" | "ads_daily" | "ads_keywords" | "ads_bids" | "ads_campaign_action";
   range: string | null;
   status: "ok" | "failed";
   fileName?: string;
@@ -78,8 +78,10 @@ export interface SyncOptions {
   mode?: "full" | "recent"; ranges?: string[]; sales?: boolean; catalog?: boolean; inventory?: boolean;
   /** Seller Hub listing SEO (Blinkit seller connection); on by default. */
   seo?: boolean;
+  /** Seller Hub Location analytics (cities, dark stores); off by default, its own daily run. */
+  locations?: boolean;
   /** blinkit.com search SEO for these ad keywords at this delivery location (area + city). */
-  search?: { keywords: string[]; location: string };
+  search?: { keywords: string[]; location: string; facilityId?: number };
   /** Blinkit Ads only: apply these approved keyword bid changes and do nothing else. */
   bids?: { id: string; campaign_id: number; keyword: string; match_type: string; from_cpm: number | null; to_cpm: number }[];
   /** Blinkit Ads only: one verified campaign mutation and no report sync. */
@@ -116,7 +118,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export async function fetchReports(id: bigint, platform: string, opts: SyncOptions = {}): Promise<SyncOutcome> {
   const start = await call(`/sync/${id}`, jsonInit("POST", {
     platform, mode: opts.mode ?? "recent", ranges: opts.ranges, sales: opts.sales ?? true, catalog: opts.catalog ?? true,
-    inventory: opts.inventory ?? opts.catalog ?? true, seo: opts.seo ?? true, search: opts.search, bids: opts.bids,
+    inventory: opts.inventory ?? opts.catalog ?? true, seo: opts.seo ?? true, locations: opts.locations ?? false,
+    search: opts.search && { keywords: opts.search.keywords, location: opts.search.location }, bids: opts.bids,
     campaign_action: opts.campaignAction,
   }));
   const started = await start.json().catch(() => ({}));
@@ -124,7 +127,9 @@ export async function fetchReports(id: bigint, platform: string, opts: SyncOptio
   if (start.status === 422) return { ok: false, code: started.code, message: started.message };
   if (!start.ok) throw new Error(started.detail || `Browser service error ${start.status}`);
 
-  const deadline = Date.now() + 45 * 60_000;
+  // Location analytics walks every city and dark store (≈51 min live), so it gets a longer wait.
+  const minutes = opts.locations ? 120 : 45;
+  const deadline = Date.now() + minutes * 60_000;
   while (Date.now() < deadline) {
     await sleep(3000);
     const st = await syncJobStatus(id).catch(() => null);
@@ -136,7 +141,7 @@ export async function fetchReports(id: bigint, platform: string, opts: SyncOptio
     if (res.status === 422) return { ok: false, code: body.code, message: body.message };
     throw new Error(body.detail || `Browser service error ${res.status}`);
   }
-  throw new Error("Sync took longer than 45 minutes");
+  throw new Error(`Sync took longer than ${minutes} minutes`);
 }
 
 export interface CampaignActionResult {

@@ -4,6 +4,7 @@
 // Correlational evidence for the agents, never a gate: rank and price also move with demand.
 import { prisma } from "@/lib/db";
 import { logger } from "@/lib/logger";
+import { DB_PARALLEL, mapLimit } from "@/lib/util/map-limit";
 
 export const MARKET_HISTORY_DAYS = 90;
 export const MIN_SAMPLE_DAYS = 10;
@@ -94,10 +95,10 @@ export async function computeMarketInsights(orgId: bigint, brandId: bigint) {
     const kw = k.split("|")[0];
     (byKeyword.get(kw) ?? byKeyword.set(kw, []).get(kw)!).push({ sales: daySales, ...summarizeSearchDay(rows) });
   }
-  for (const [keyword, days] of byKeyword) {
+  await mapLimit([...byKeyword], DB_PARALLEL, async ([keyword, days]) => {
     const insight = insightFromDays(days);
     await prisma.keywordMarketInsight.upsert({ where: { brandId_keyword: { brandId, keyword } }, create: { orgId, brandId, keyword, ...insight }, update: insight });
-  }
+  });
   logger.info("growth.market_learned", { brandId: brandId.toString(), keywords: byKeyword.size });
   return { keywords: byKeyword.size };
 }

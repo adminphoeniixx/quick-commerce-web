@@ -5,6 +5,7 @@ import type { PlatformSlug } from "@/lib/types";
 import type { ImportSource } from "@prisma/client";
 import type { NormalizedProductRow, RowError } from "./contracts";
 import type { CoreResult } from "./job";
+import { DB_PARALLEL, mapLimit } from "@/lib/util/map-limit";
 
 export interface ProductCtx {
   orgId: bigint; brandId: bigint; platformSlug: PlatformSlug; source: ImportSource; fileName?: string;
@@ -34,7 +35,7 @@ export async function ingestProductsCore(
   const errors: RowError[] = [...parsed.errors];
   let ok = 0;
 
-  for (const row of merged) {
+  await mapLimit(merged, DB_PARALLEL, async (row) => {
     try {
       // Only overwrite optional attributes when the export actually has them.
       const attrs = {
@@ -58,6 +59,6 @@ export async function ingestProductsCore(
     } catch {
       errors.push({ row: 0, message: `Failed to write product ${row.skuCode}` });
     }
-  }
+  });
   return { rowsOk: ok, rowsFailed: errors.length, duplicatesMerged: duplicates, errors };
 }

@@ -85,6 +85,38 @@ enum AlertStatus {
 enum ReportFormat {
   PDF
   XLSX
+  CSV
+}
+
+// Background task lifecycle (lib/tasks). permanently_failed = retries used up or a non-retryable error.
+enum TaskStatus {
+  pending
+  queued
+  running
+  completed
+  failed
+  retrying
+  cancelled
+  permanently_failed
+}
+
+enum ReportRunStatus {
+  queued
+  generating
+  completed
+  failed
+  expired
+  deleted
+}
+
+// SMTP send status only: "sent" = the SMTP server accepted the message, not that it reached the inbox.
+enum EmailStatus {
+  queued
+  sending
+  sent
+  failed
+  retrying
+  permanently_failed
 }
 
 enum MarketplaceCode {
@@ -129,6 +161,10 @@ model Organization {
   alertRules                      AlertRule[]
   alerts                          Alert[]
   reports                         Report[]
+  reportRuns                      ReportRun[]
+  taskJobs                        TaskJob[]
+  emailJobs                       EmailJob[]
+  reportSettings                  ReportSettings?
   auditLogs                       AuditLog[]
   invitations                     Invitation[]
   visibility                      VisibilityObservation[]
@@ -718,22 +754,154 @@ model Report {
 
   org       Organization     @relation(fields: [orgId], references: [id], onDelete: Cascade)
   schedules ReportSchedule[]
+  runs      ReportRun[]
 
   @@index([orgId])
 }
 
 model ReportSchedule {
-  id         BigInt       @id @default(autoincrement())
-  reportId   BigInt
-  cron       String
-  format     ReportFormat @default(PDF)
-  recipients Json
-  enabled    Boolean      @default(true)
-  lastRunAt  DateTime?
+  id           BigInt       @id @default(autoincrement())
+  reportId     BigInt
+  cron         String
+  format       ReportFormat @default(PDF)
+  recipients   Json
+  enabled      Boolean      @default(true)
+  lastRunAt    DateTime?
+  scheduleType String       @default("custom") // daily | weekly | monthly | custom (cron)
+  timezone     String       @default("Asia/Kolkata")
+  cc           Json         @default("[]")
+  bcc          Json         @default("[]")
+  startAt      DateTime?
+  endAt        DateTime?
+  nextRunAt    DateTime?
+  lastStatus   String?
+  lastRunKey   String? // execution key of the last run: schedule id + period, never run twice
+  createdBy    BigInt?
+  updatedBy    BigInt?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @default(now()) @updatedAt
 
-  report Report @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  report Report      @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  runs   ReportRun[]
 
   @@index([reportId])
+  @@index([enabled, nextRunAt])
+}
+
+// One generated report file (lib/reports). Report = definition, ReportRun = one output of it.
+model ReportRun {
+  id             BigInt          @id @default(autoincrement())
+  orgId          BigInt
+  brandId        BigInt?
+  reportId       BigInt?
+  scheduleId     BigInt?
+  taskJobId      BigInt?
+  type           String
+  title          String
+  periodStart    DateTime
+  periodEnd      DateTime
+  timezone       String
+  filters        Json?
+  format         ReportFormat
+  status         ReportRunStatus @default(queued)
+  fileKey        String? // private storage key, never a public URL
+  fileName       String?
+  fileSize       Int?
+  rowCount       Int?
+  summary        Json?
+  partial        Boolean         @default(false)
+  errorCode      String?
+  errorMessage   String?
+  idempotencyKey String          @unique
+  createdBy      BigInt?
+  createdAt      DateTime        @default(now())
+  startedAt      DateTime?
+  completedAt    DateTime?
+  expiresAt      DateTime?
+
+  org      Organization    @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  report   Report?         @relation(fields: [reportId], references: [id], onDelete: SetNull)
+  schedule ReportSchedule? @relation(fields: [scheduleId], references: [id], onDelete: SetNull)
+  emails   EmailJob[]
+
+  @@index([orgId, createdAt])
+  @@index([status, expiresAt])
+}
+
+// Org-wide report email settings: default recipients used by every report email (admin-managed).
+model ReportSettings {
+  id        BigInt   @id @default(autoincrement())
+  orgId     BigInt   @unique
+  to        Json     @default("[]")
+  cc        Json     @default("[]")
+  bcc       Json     @default("[]")
+  updatedBy BigInt?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  org Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+}
+
+// One background task (lib/tasks): report generation, email send, scheduled runs.
+model TaskJob {
+  id             BigInt     @id @default(autoincrement())
+  orgId          BigInt?
+  userId         BigInt?
+  name           String
+  idempotencyKey String     @unique
+  input          Json?
+  status         TaskStatus @default(pending)
+  attempts       Int        @default(0)
+  maxAttempts    Int        @default(3)
+  dependsOnId    BigInt?
+  startedAt      DateTime?
+  finishedAt     DateTime?
+  durationMs     Int?
+  nextRetryAt    DateTime?
+  errorCode      String?
+  errorMessage   String?
+  retryable      Boolean?
+  result         Json?
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @default(now()) @updatedAt
+
+  org Organization? @relation(fields: [orgId], references: [id], onDelete: SetNull)
+
+  @@index([status, updatedAt])
+  @@index([orgId, createdAt])
+}
+
+// One report email (SMTP). status "sent" = accepted by the SMTP server (messageId), not delivered.
+model EmailJob {
+  id             BigInt      @id @default(autoincrement())
+  orgId          BigInt?
+  reportRunId    BigInt?
+  taskJobId      BigInt?
+  idempotencyKey String      @unique
+  to             Json
+  cc             Json        @default("[]")
+  bcc            Json        @default("[]")
+  subject        String
+  attachmentName String?
+  attachmentSize Int?
+  status         EmailStatus @default(queued)
+  attempts       Int         @default(0)
+  maxAttempts    Int         @default(3)
+  messageId      String?
+  smtpResponse   String?
+  errorCode      String?
+  failureReason  String?
+  nextRetryAt    DateTime?
+  sentAt         DateTime?
+  failedAt       DateTime?
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @default(now()) @updatedAt
+
+  org       Organization? @relation(fields: [orgId], references: [id], onDelete: SetNull)
+  reportRun ReportRun?    @relation(fields: [reportRunId], references: [id], onDelete: SetNull)
+
+  @@index([status, updatedAt])
+  @@index([orgId, createdAt])
 }
 
 // Marketplace observations are deliberately separate from uploaded sales facts.
@@ -1268,13 +1436,15 @@ model SearchListingObservation {
   soldOut      Boolean  @default(false)
   isOwn        Boolean  @default(false)
   observedAt   DateTime
+  facilityId   Int? // set when the search ran at a dark store's area (Locations "Check rank"); null = city-level run
 
   org      Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
   brand    Brand        @relation(fields: [brandId], references: [id], onDelete: Cascade)
   platform Platform     @relation(fields: [platformId], references: [id])
 
-  @@unique([brandId, platformId, snapshotDate, keyword, city, productId], map: "SearchListingObservation_brand_day_kw_city_product_key")
+  @@unique([brandId, platformId, snapshotDate, keyword, city, facilityId, productId], map: "SearchListingObservation_brand_day_kw_city_product_key")
   @@index([brandId, snapshotDate])
+  @@index([brandId, facilityId, snapshotDate])
 }
 
 // Blinkit Ads keyword bid change: proposed in QCP, approved by the seller (OWNER/ORG_ADMIN), then
@@ -1350,8 +1520,8 @@ model AdCampaignProposal {
   brand    Brand        @relation(fields: [brandId], references: [id], onDelete: Cascade)
   platform Platform     @relation(fields: [platformId], references: [id])
 
-  @@index([growthPlanId])
   @@unique([orgId, idempotencyKey])
+  @@index([growthPlanId])
   @@index([brandId, platformId, status])
   @@index([templateCampaignId])
 }
@@ -1546,4 +1716,75 @@ model AdCampaignChange {
 
   @@index([brandId, platformId, status])
   @@index([growthPlanId])
+}
+
+// Seller Hub "Location analytics" snapshots (lib/seller/locations.ts). One snapshot per brand per day;
+// re-syncing the same day replaces it. New tables only, no relations into existing models.
+model SellerLocationCity {
+  id           BigInt   @id @default(autoincrement())
+  orgId        BigInt
+  brandId      BigInt
+  platformId   Int
+  snapshotDate DateTime @db.Date
+  cityId       Int
+  cityName     String
+  active       Int      @default(0)
+  trial        Int      @default(0)
+  inactive     Int      @default(0)
+  eligible     Int      @default(0) // "Eligible but not launched"
+  darkstores   Int      @default(0)
+
+  @@unique([brandId, platformId, snapshotDate, cityId])
+  @@index([brandId, snapshotDate])
+}
+
+model SellerLocationStore {
+  id               BigInt   @id @default(autoincrement())
+  orgId            BigInt
+  brandId          BigInt
+  platformId       Int
+  snapshotDate     DateTime @db.Date
+  cityId           Int
+  facilityId       Int
+  name             String
+  servingWarehouse String?
+  active           Int      @default(0)
+  trial            Int      @default(0)
+  inactive         Int      @default(0)
+  eligible         Int      @default(0)
+
+  @@unique([brandId, platformId, snapshotDate, facilityId], map: "SellerLocationStore_snapshot_key")
+  @@index([brandId, snapshotDate, cityId])
+}
+
+model SellerLocationProduct {
+  id                 BigInt    @id @default(autoincrement())
+  orgId              BigInt
+  brandId            BigInt
+  platformId         Int
+  snapshotDate       DateTime  @db.Date
+  cityId             Int
+  facilityId         Int
+  productId          String
+  itemId             String?
+  name               String
+  upc                String?
+  unit               String?
+  imageUrl           String?
+  level              String? // L1..L4 / Trial
+  status             String? // ACTIVE | INACTIVE | …
+  cpd                Float? // avg daily units per store (adjusted)
+  cpdTarget          Float?
+  gmv                Float?
+  gmvTarget          Float?
+  complaintPct       Float?
+  complaintTarget    Float?
+  availabilityPct    Float?
+  availabilityTarget Float?
+  periodStart        DateTime?
+  periodEnd          DateTime?
+  remarks            Json
+
+  @@unique([brandId, platformId, snapshotDate, facilityId, productId], map: "SellerLocationProduct_snapshot_key")
+  @@index([brandId, snapshotDate, productId])
 }

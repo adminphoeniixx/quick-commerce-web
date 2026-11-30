@@ -8,6 +8,7 @@ import type { NormalizedVisibilityRow, RowError } from "./contracts";
 import { skuMap, makeCityResolver, makeKeywordResolver } from "./resolve";
 import { createImportJob, finalizeImportJob, type CoreResult } from "./job";
 import type { IngestResult } from "./ingestAvailability";
+import { DB_PARALLEL, mapLimit } from "@/lib/util/map-limit";
 
 export interface VisCtx {
   orgId: bigint; brandId: bigint; platformSlug: PlatformSlug; source: ImportSource; fileName?: string;
@@ -49,10 +50,9 @@ export async function ingestVisibilityCore(
   const cityOf = makeCityResolver();
   let ok = 0;
 
-  for (const row of merged) {
+  await mapLimit(merged, DB_PARALLEL, async (row) => {
     try {
-      const keywordId = await keywordOf(row.keyword);
-      const cityId = await cityOf(row.cityName);
+      const [keywordId, cityId] = await Promise.all([keywordOf(row.keyword), cityOf(row.cityName)]);
       const isOwn = ownBrandNames.has(row.observedBrand.toLowerCase()) || (!!row.skuCode && ownSkus.has(row.skuCode));
       await prisma.visibilityObservation.upsert({
         where: { orgId_platformId_keywordId_cityId_snapshotDate_observedBrand: {
@@ -63,7 +63,7 @@ export async function ingestVisibilityCore(
       });
       ok++;
     } catch { errors.push({ row: 0, message: `Failed to write observation for "${row.keyword}"` }); }
-  }
+  });
   return { rowsOk: ok, rowsFailed: errors.length, duplicatesMerged: duplicates, errors };
 }
 

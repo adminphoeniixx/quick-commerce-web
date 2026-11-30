@@ -7,46 +7,57 @@ export async function skuMap(brandId: bigint): Promise<Map<string, bigint>> {
 }
 
 export function makeListingResolver(platformId: number) {
-  const cache = new Map<string, bigint>();
-  return async (skuId: bigint): Promise<bigint> => {
+  const cache = new Map<string, Promise<bigint>>();
+  return (skuId: bigint): Promise<bigint> => {
     const key = skuId.toString();
-    const hit = cache.get(key);
-    if (hit) return hit;
-    const listing = await prisma.platformListing.upsert({
-      where: { skuId_platformId: { skuId, platformId } },
-      create: { skuId, platformId },
-      update: {},
-      select: { id: true },
-    });
-    cache.set(key, listing.id);
-    return listing.id;
+    let p = cache.get(key);
+    if (!p) {
+      p = prisma.platformListing.upsert({
+        where: { skuId_platformId: { skuId, platformId } },
+        create: { skuId, platformId },
+        update: {},
+        select: { id: true },
+      }).then((l) => l.id);
+      p.catch(() => cache.delete(key));
+      cache.set(key, p);
+    }
+    return p;
   };
 }
 
+// Resolvers cache the lookup promise, not the id, so parallel callers asking for the same name share
+// one query (and one create) instead of racing to insert it twice.
 export function makeCityResolver() {
-  const cache = new Map<string, number>();
-  return async (name: string): Promise<number> => {
-    const hit = cache.get(name);
-    if (hit) return hit;
-    let city = await prisma.city.findFirst({ where: { name }, select: { id: true } });
-    if (!city) city = await prisma.city.create({ data: { name }, select: { id: true } });
-    cache.set(name, city.id);
-    return city.id;
+  const cache = new Map<string, Promise<number>>();
+  return (name: string): Promise<number> => {
+    let p = cache.get(name);
+    if (!p) {
+      p = (async () => {
+        const city = await prisma.city.findFirst({ where: { name }, select: { id: true } })
+          ?? await prisma.city.create({ data: { name }, select: { id: true } });
+        return city.id;
+      })();
+      p.catch(() => cache.delete(name));
+      cache.set(name, p);
+    }
+    return p;
   };
 }
 
 export function makeKeywordResolver(brandId: bigint) {
-  const cache = new Map<string, bigint>();
-  return async (term: string): Promise<bigint> => {
-    const hit = cache.get(term);
-    if (hit) return hit;
-    const kw = await prisma.keyword.upsert({
-      where: { brandId_term: { brandId, term } },
-      create: { brandId, term },
-      update: {},
-      select: { id: true },
-    });
-    cache.set(term, kw.id);
-    return kw.id;
+  const cache = new Map<string, Promise<bigint>>();
+  return (term: string): Promise<bigint> => {
+    let p = cache.get(term);
+    if (!p) {
+      p = prisma.keyword.upsert({
+        where: { brandId_term: { brandId, term } },
+        create: { brandId, term },
+        update: {},
+        select: { id: true },
+      }).then((kw) => kw.id);
+      p.catch(() => cache.delete(term));
+      cache.set(term, p);
+    }
+    return p;
   };
 }

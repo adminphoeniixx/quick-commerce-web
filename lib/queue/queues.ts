@@ -8,6 +8,7 @@ export const QUEUE = {
   SCHEDULED: "qcp-scheduled",
   GROWTH: "qcp-growth",
   KEEPALIVE: "qcp-keepalive",
+  REPORTS: "qcp-reports",
 } as const;
 
 export const MAX_ATTEMPTS = Number(process.env.JOB_MAX_ATTEMPTS ?? 3);
@@ -31,6 +32,7 @@ export const aggregationQueue = () => queue(QUEUE.AGGREGATION);
 export const scheduledQueue = () => queue(QUEUE.SCHEDULED);
 export const growthQueue = () => queue(QUEUE.GROWTH);
 export const keepaliveQueue = () => queue(QUEUE.KEEPALIVE);
+export const reportsQueue = () => queue(QUEUE.REPORTS);
 
 export async function closeQueues(): Promise<void> {
   await Promise.allSettled([...cache.values()].map(q => q.close()));
@@ -41,5 +43,9 @@ export interface ImportJobData { importJobId: string; }
 export interface AggregationJobData { orgId: string; brandId: string; }
 // "scheduled-sync" jobs carry scheduleId; one-off "connection-sync" jobs carry connectionId.
 // "ads-bids" jobs carry bidsOrgId + bidsBrandId: apply the brand's approved Blinkit Ads bid changes.
-export interface ScheduledJobData { bidsOrgId?: string; bidsBrandId?: string; attempt?: number; scheduleId?: string; connectionId?: string; trigger?: "manual" | "connect" | "retry"; ranges?: string[]; opts?: import("@/lib/connections/browser").SyncOptions; }
+export interface ScheduledJobData { bidsOrgId?: string; bidsBrandId?: string; attempt?: number; scheduleId?: string; connectionId?: string; trigger?: "manual" | "connect" | "retry" | "locations"; ranges?: string[]; opts?: import("@/lib/connections/browser").SyncOptions; }
 export interface GrowthJobData { planId?: string; sweep?: boolean; learnOrgId?: string; learnBrandId?: string; scrapeOrgId?: string; scrapeBrandId?: string; connectionId?: string; keywords?: string[]; location?: string; }
+// "report-generate" {runId}, "email-send" {emailId}; repeatable "report-scheduler" (every minute) and
+// "report-maintenance" (hourly) carry no data. jobId = the row's idempotency key, so BullMQ itself
+// refuses a duplicate while the first one is queued or running.
+export interface ReportsJobData { runId?: string; emailId?: string }

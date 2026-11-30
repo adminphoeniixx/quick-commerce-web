@@ -20,6 +20,7 @@ const TABS = [
   { href: "/dashboard/seller/orders", label: "Orders" },
   { href: "/dashboard/seller/products", label: "Products" },
   { href: "/dashboard/seller/inventory", label: "Inventory" },
+  { href: "/dashboard/seller/locations", label: "Locations" },
   { href: "/dashboard/seller/reports", label: "Synced reports" },
 ];
 

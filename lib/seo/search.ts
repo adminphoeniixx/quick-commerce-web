@@ -5,6 +5,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { ingestVisibilityCore } from "@/lib/ingest/ingestVisibility";
 import type { NormalizedVisibilityRow } from "@/lib/ingest/contracts";
+import { DB_PARALLEL, mapLimit } from "@/lib/util/map-limit";
 
 type J = Record<string, unknown>;
 export interface SearchCtx { orgId: bigint; brandId: bigint; platformId: number }
@@ -26,7 +27,8 @@ async function ownMatchers(brandId: bigint, platformId: number) {
   return (pid: string, brand: string) => ids.has(pid) || brands.has(brand.toLowerCase().replace(/\s+/g, ""));
 }
 
-export async function ingestSearch(ctx: SearchCtx, p: J) {
+/** facilityId: the run searched at one dark store's area (Locations "Check rank"); kept apart from city runs. */
+export async function ingestSearch(ctx: SearchCtx, p: J, facilityId: number | null = null) {
   const city = str(p.city) || "National";
   const location = str(p.location) || null;
   const date = str(p.date).slice(0, 10);
@@ -34,10 +36,11 @@ export async function ingestSearch(ctx: SearchCtx, p: J) {
   if (Number.isNaN(snapshotDate.getTime())) throw new Error("Invalid date");
   const observedAt = new Date();
   const isOwn = await ownMatchers(ctx.brandId, ctx.platformId);
-  const results = ((p.results as J[]) ?? []).filter((r) => str(r.keyword));
+  // One entry per keyword: keywords are written in parallel and each replaces its own rows.
+  const results = [...new Map(((p.results as J[]) ?? []).filter((r) => str(r.keyword)).map((r) => [str(r.keyword).toLowerCase(), r])).values()];
   const vis: NormalizedVisibilityRow[] = [];
   let rows = 0;
-  for (const r of results) {
+  await mapLimit(results, 4, async (r) => {
     const keyword = str(r.keyword).toLowerCase();
     let organic = 0;
     const seen = new Set<string>();
@@ -55,17 +58,18 @@ export async function ingestSearch(ctx: SearchCtx, p: J) {
         rating: num(x.rating), ratingCount: num(x.ratingCount) == null ? null : Math.round(num(x.ratingCount)!),
         price: num(x.price), mrp: num(x.mrp), isAd, adCampaignId: x.adCampaignId != null ? str(x.adCampaignId) : null,
         inventory: num(x.inventory) == null ? null : Math.round(num(x.inventory)!), soldOut: !!x.soldOut,
-        isOwn: isOwn(str(x.productId), brandName ?? ""), observedAt,
+        isOwn: isOwn(str(x.productId), brandName ?? ""), observedAt, facilityId,
       };
     });
     await prisma.$transaction([
-      prisma.searchListingObservation.deleteMany({ where: { brandId: ctx.brandId, platformId: ctx.platformId, snapshotDate, keyword, city } }),
+      prisma.searchListingObservation.deleteMany({ where: { brandId: ctx.brandId, platformId: ctx.platformId, snapshotDate, keyword, city, facilityId } }),
       prisma.searchListingObservation.createMany({ data }),
     ]);
     rows += data.length;
-    for (const d of data)
+    // A dark-store area run is one address, not the city: keep it out of city share-of-voice.
+    if (facilityId == null) for (const d of data)
       vis.push({ keyword, cityName: city, date, observedBrand: d.brandName || d.name, skuCode: d.productId, rank: d.rank, page: Math.floor((d.rank - 1) / 12) + 1, isSponsored: d.isAd });
-  }
+  });
   if (vis.length) {
     const slug = (await prisma.platform.findUnique({ where: { id: ctx.platformId }, select: { slug: true } }))?.slug ?? "blinkit";
     await ingestVisibilityCore({ orgId: ctx.orgId, brandId: ctx.brandId, platformSlug: slug as "blinkit", source: "API" }, { rows: vis, errors: [] });
@@ -81,7 +85,7 @@ const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.le
 const median = (xs: number[]) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); return s[Math.floor(s.length / 2)]; };
 
 const CITY_ALIAS: Record<string, string> = { gurugram: "gurgaon", bengaluru: "bangalore", mumbai: "bombay", kolkata: "calcutta", chennai: "madras" };
-const cityKey = (c: string) => { const k = c.toLowerCase().replace(/[^a-z]/g, ""); return CITY_ALIAS[k] ?? k; };
+export const cityKey = (c: string) => { const k = c.toLowerCase().replace(/[^a-z]/g, ""); return CITY_ALIAS[k] ?? k; };
 const sameCity = (a: string, b: string) => cityKey(a) === cityKey(b);
 
 type Obs = Awaited<ReturnType<typeof prisma.searchListingObservation.findMany>>[number];

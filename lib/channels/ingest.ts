@@ -5,6 +5,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import type { CatalogProduct, OrderLine, StockLine } from "./blinkit";
 import { makeCityResolver } from "@/lib/ingest/resolve";
+import { DB_PARALLEL, mapLimit } from "@/lib/util/map-limit";
 
 export interface ChannelCtx { orgId: bigint; brandId: bigint; platformId: number }
 
@@ -30,13 +31,24 @@ async function upsertSku(ctx: ChannelCtx, code: string, attrs: { name: string; m
   return sku.id;
 }
 
+/** PlatformListing id per SKU on this platform, creating the missing ones: 3 queries instead of one per SKU. */
+async function listingIds(ctx: ChannelCtx, skuIds: bigint[]): Promise<Map<string, bigint>> {
+  const ids = [...new Map(skuIds.map((s) => [s.toString(), s])).values()];
+  if (!ids.length) return new Map();
+  const where = { platformId: ctx.platformId, skuId: { in: ids } };
+  await prisma.platformListing.createMany({ data: ids.map((skuId) => ({ skuId, platformId: ctx.platformId })), skipDuplicates: true });
+  const rows = await prisma.platformListing.findMany({ where, select: { id: true, skuId: true } });
+  return new Map(rows.map((r) => [r.skuId.toString(), r.id]));
+}
+
 const discount = (sp: number, mrp?: number | null) => (mrp && mrp > 0 && sp <= mrp ? Math.round((1 - sp / mrp) * 1000) / 10 : null);
 
 export async function ingestCatalog(ctx: ChannelCtx, products: CatalogProduct[]): Promise<number> {
   const cityOf = makeCityResolver();
   const national = () => cityOf(NATIONAL);
-  let n = 0;
-  for (const p of products) {
+  // One product per itemId (the last row wins, as the sequential loop did), then DB_PARALLEL at a time.
+  const unique = [...new Map(products.map((p) => [p.itemId, p])).values()];
+  await mapLimit(unique, DB_PARALLEL, async (p) => {
     // The catalog is the source of truth for product attributes.
     const skuId = await upsertSku(ctx, p.itemId, { name: p.name, mrp: p.mrp, packSize: p.uom, category: p.businessCategory }, true);
     const listing = await prisma.platformListing.upsert({
@@ -66,9 +78,8 @@ export async function ingestCatalog(ctx: ChannelCtx, products: CatalogProduct[])
       create: { orgId: ctx.orgId, brandId: ctx.brandId, platformId: ctx.platformId, itemId: p.itemId, ...data },
       update: data,
     });
-    n++;
-  }
-  return n;
+  });
+  return products.length;
 }
 
 export async function ingestOrders(ctx: ChannelCtx, lines: OrderLine[], reportId: bigint): Promise<{ imported: number; from?: string; to?: string }> {
@@ -114,16 +125,7 @@ export async function rebuildDailyMetrics(ctx: ChannelCtx, from: string, to: str
     WHERE "brandId" = ${ctx.brandId} AND "platformId" = ${ctx.platformId} AND "skuId" IS NOT NULL
       AND "orderDate" BETWEEN ${fromD} AND ${toD} AND status !~* ${NOT_SOLD_STATUS}
     GROUP BY "skuId", "orderDate"`;
-  const listingIds = new Map<string, bigint>();
-  for (const g of groups) {
-    const key = g.skuId.toString();
-    if (listingIds.has(key)) continue;
-    const l = await prisma.platformListing.upsert({
-      where: { skuId_platformId: { skuId: g.skuId, platformId: ctx.platformId } },
-      create: { skuId: g.skuId, platformId: ctx.platformId }, update: {}, select: { id: true },
-    });
-    listingIds.set(key, l.id);
-  }
+  const listingIdOf = await listingIds(ctx, groups.map((g) => g.skuId));
   await prisma.$transaction([
     prisma.$executeRaw`
       DELETE FROM "DailyMetric" dm USING "PlatformListing" pl, "Sku" s
@@ -133,7 +135,7 @@ export async function rebuildDailyMetrics(ctx: ChannelCtx, from: string, to: str
       data: groups.map((g) => {
         const units = Number(g.units);
         return {
-          listingId: listingIds.get(g.skuId.toString())!, metricDate: g.day, gmv: g.gmv, unitsSold: units,
+          listingId: listingIdOf.get(g.skuId.toString())!, metricDate: g.day, gmv: g.gmv, unitsSold: units,
           avgSellPrice: units ? new Prisma.Decimal(g.gmv).div(units).toDecimalPlaces(2) : null,
           discountPct: Number(g.mrpValue) > 0 && Number(g.gmv) <= Number(g.mrpValue)
             ? new Prisma.Decimal(1).minus(new Prisma.Decimal(g.gmv).div(g.mrpValue)).times(100).toDecimalPlaces(2) : null,
@@ -159,20 +161,12 @@ export async function rebuildPricing(ctx: ChannelCtx, from: string, to: string):
       AND "sellingPrice" IS NOT NULL AND "orderDate" BETWEEN ${fromD} AND ${toD} AND status !~* ${NOT_SOLD_STATUS}
     GROUP BY 1, 2, 3`;
   const cityOf = makeCityResolver();
-  const listingOf = new Map<string, bigint>();
-  const data = [];
-  for (const r of rows) {
-    const key = r.skuId.toString();
-    if (!listingOf.has(key)) {
-      const l = await prisma.platformListing.upsert({
-        where: { skuId_platformId: { skuId: r.skuId, platformId: ctx.platformId } },
-        create: { skuId: r.skuId, platformId: ctx.platformId }, update: {}, select: { id: true },
-      });
-      listingOf.set(key, l.id);
-    }
+  const listingOf = await listingIds(ctx, rows.map((r) => r.skuId));
+  const cityIds = new Map(await Promise.all([...new Set(rows.map((r) => r.city))].map(async (c) => [c, await cityOf(c)] as const)));
+  const data = rows.map((r) => {
     const sp = Number(r.sp), mrp = r.mrp == null ? null : Number(r.mrp);
-    data.push({ listingId: listingOf.get(key)!, cityId: await cityOf(r.city), snapshotDate: r.day, sellingPrice: sp, mrp, discountPct: discount(sp, mrp) });
-  }
+    return { listingId: listingOf.get(r.skuId.toString())!, cityId: cityIds.get(r.city)!, snapshotDate: r.day, sellingPrice: sp, mrp, discountPct: discount(sp, mrp) };
+  });
   await prisma.$transaction([
     prisma.$executeRaw`
       DELETE FROM "PricingSnapshot" ps USING "PlatformListing" pl, "Sku" s, "City" c
@@ -211,22 +205,13 @@ export async function ingestInventory(ctx: ChannelCtx, lines: StockLine[], repor
     byItemCity.set(key, e);
   }
   const cityOf = makeCityResolver();
-  const listingOf = new Map<string, bigint>();
-  const data = [];
-  for (const e of byItemCity.values()) {
-    const key = e.skuId.toString();
-    if (!listingOf.has(key)) {
-      const l = await prisma.platformListing.upsert({
-        where: { skuId_platformId: { skuId: e.skuId, platformId: ctx.platformId } },
-        create: { skuId: e.skuId, platformId: ctx.platformId }, update: {}, select: { id: true },
-      });
-      listingOf.set(key, l.id);
-    }
-    data.push({
-      listingId: listingOf.get(key)!, cityId: await cityOf(e.city), snapshotDate, storesTotal: e.total, storesInStock: e.inStock,
-      availabilityPct: Math.round((e.inStock / e.total) * 10000) / 100, isOos: e.inStock === 0,
-    });
-  }
+  const entries = [...byItemCity.values()];
+  const listingOf = await listingIds(ctx, entries.map((e) => e.skuId));
+  const cityIds = new Map(await Promise.all([...new Set(entries.map((e) => e.city))].map(async (c) => [c, await cityOf(c)] as const)));
+  const data = entries.map((e) => ({
+    listingId: listingOf.get(e.skuId.toString())!, cityId: cityIds.get(e.city)!, snapshotDate, storesTotal: e.total, storesInStock: e.inStock,
+    availabilityPct: Math.round((e.inStock / e.total) * 10000) / 100, isOos: e.inStock === 0,
+  }));
   await prisma.$transaction([
     prisma.$executeRaw`
       DELETE FROM "AvailabilitySnapshot" a USING "PlatformListing" pl, "Sku" s

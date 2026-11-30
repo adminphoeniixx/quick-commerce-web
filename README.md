@@ -18,6 +18,8 @@ Sales, orders, products, inventory, availability and pricing in one dashboard.
 7. [Rollback](#7-rollback)
 8. [Project structure](#8-project-structure)
 
+Reports, background tasks and SMTP email (setup, worker, scheduler, dry-run): [docs/REPORTS.md](docs/REPORTS.md).
+
 ---
 
 ## 1. What it does

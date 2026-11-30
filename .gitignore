@@ -2,6 +2,7 @@
 node_modules/
 node_modules.interrupted-*/
 agent/.venv/
+services/browser/.venv/
 
 # Local secrets and runtime configuration
 .env
@@ -33,3 +34,7 @@ agent/downloads/
 .DS_Store
 .idea/
 .vscode/
+
+# Generated report files (private; served only through signed links)
+storage/
+.e2e-report-files/

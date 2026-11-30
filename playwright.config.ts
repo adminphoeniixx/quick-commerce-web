@@ -29,6 +29,10 @@ export default defineConfig({
       REDIS_URL: redisUrl,
       APP_URL: "http://127.0.0.1:3100",
       COOKIE_SECURE: "false",
+      // Reports e2e: build and track emails without sending real mail; files in a throwaway folder.
+      REPORT_EMAIL_DRY_RUN: "true",
+      REPORT_STORAGE_DIR: process.env.E2E_REPORT_STORAGE_DIR || ".e2e-report-files",
+      SMTP_VERIFY_ON_START: "false",
       JWT_ACCESS_SECRET: process.env.JWT_ACCESS_SECRET || "e2e-access-secret-not-for-production",
       JWT_REFRESH_SECRET: process.env.JWT_REFRESH_SECRET || "e2e-refresh-secret-not-for-production",
     },

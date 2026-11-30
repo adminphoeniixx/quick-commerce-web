@@ -138,8 +138,15 @@ async def set_location(page, query: str, pick: int = 0) -> str:
     if not 0 <= pick < n:
         raise SearchError("bad_input", f"pick must be 0..{n - 1} for '{query}'")
     await rows.nth(pick).click(timeout=8000)
-    await page.wait_for_timeout(3000)
-    return await current_location(page)
+    # The header shows the new address once blinkit.com has switched stores; on a slow page that
+    # takes longer than a fixed pause, so wait for it (up to ~12s) instead of reading too early.
+    loc = ""
+    for _ in range(12):
+        await page.wait_for_timeout(1000)
+        loc = await current_location(page)
+        if loc:
+            break
+    return loc
 
 
 async def search_keywords(page, keywords: list[str], location: str = "", on_progress=None) -> dict:
@@ -179,13 +186,22 @@ async def search_keywords(page, keywords: list[str], location: str = "", on_prog
                 except Exception:
                     pass
 
+        async def results_after(seen: int, max_ms: int) -> None:
+            """Wait until a new search response has been read (or max_ms), instead of a fixed pause."""
+            for _ in range(max_ms // 200):
+                if len(payloads) > seen:
+                    await page.wait_for_timeout(300)  # let the cards render
+                    return
+                await page.wait_for_timeout(200)
+
         page.on("response", on_response)
         try:
             await page.goto(f"{HOME}s/?q={quote(kw)}", wait_until="domcontentloaded", timeout=60000)
-            await page.wait_for_timeout(4000)
+            await results_after(0, 6000)
             for _ in range(2):  # 12 cards per page; ~36 results is enough for an SEO position
+                n = len(payloads)
                 await page.mouse.wheel(0, 2500)
-                await page.wait_for_timeout(1500)
+                await results_after(n, 2500)
         finally:
             page.remove_listener("response", on_response)
         if any(s in (403, 429) for s in status):

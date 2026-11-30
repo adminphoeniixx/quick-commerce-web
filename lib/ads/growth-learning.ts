@@ -3,6 +3,7 @@
 // Learning changes forecasts and evidence only — never a bid amount or a safety gate.
 import { prisma } from "@/lib/db";
 import { logger } from "@/lib/logger";
+import { DB_PARALLEL, mapLimit } from "@/lib/util/map-limit";
 
 export const CALIBRATION_PRIOR_WEIGHT = 5;
 export const CALIBRATION_MIN = 0.25, CALIBRATION_MAX = 1.5;
@@ -136,10 +137,10 @@ export async function refreshCalibration(orgId: bigint, brandId: bigint) {
   const rows = await prisma.growthActionOutcome.findMany({ where: { brandId, forecastRatio: { not: null } }, select: { type: true, direction: true, forecastRatio: true, source: true } });
   const groups = new Map<string, { value: number; weight: number }[]>();
   for (const r of rows) { const k = `${r.type}|${r.direction}`; groups.set(k, [...(groups.get(k) ?? []), { value: r.forecastRatio!, weight: SOURCE_WEIGHT[r.source] ?? 0.5 }]); }
-  for (const [k, ratios] of groups) {
+  await mapLimit([...groups], DB_PARALLEL, async ([k, ratios]) => {
     const [type, direction] = k.split("|"), c = calibrationFactor(ratios);
     await prisma.growthCalibration.upsert({ where: { brandId_type_direction: { brandId, type, direction } }, create: { orgId, brandId, type, direction, ...c }, update: c });
-  }
+  });
 }
 
 // ───────────────────────────── reading (planner + UI) ─────────────────────────────
