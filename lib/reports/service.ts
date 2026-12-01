@@ -138,9 +138,9 @@ export async function generateReportRun(runId: bigint) {
   const ctx = { orgId: run.orgId, brandId: run.brandId, ...periodOf(run), timezone: run.timezone };
   const fileName = safeFileName(`${run.title} ${periodOf(run).from}${periodOf(run).from === periodOf(run).to ? "" : ` to ${periodOf(run).to}`}`, EXT[run.format]);
   const key = `run-${run.id}-${Date.now()}.${EXT[run.format]}`;
-  await ensureStorage();
   const part = filePath(key) + ".part";
   try {
+    await ensureStorage(); // inside the try: an unwritable folder fails the run (and its task) instead of leaving it "generating"
     const result = await withTimeoutOrThrow((async () => {
       const summary = await def.summary(ctx);
       const rowCount = await renderReport(run.format, {
