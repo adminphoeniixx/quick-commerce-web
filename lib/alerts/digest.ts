@@ -88,7 +88,9 @@ export async function createDigests(now = new Date()): Promise<EmailJob[]> {
 export async function digestContent(emailJobId: bigint, orgId: bigint | null) {
   const alerts = await prisma.alert.findMany({ where: { emailJobId }, include: { rule: { select: { type: true, name: true } } } });
   if (!alerts.length) return null;
-  const date = localDate(alerts[0].triggeredAt, DEFAULT_TZ);
+  // the digest's own day (alert-digest:<org>:<YYYY-MM-DD>), not when the first alert fired (often the day before)
+  const key = (await prisma.emailJob.findUnique({ where: { id: emailJobId }, select: { idempotencyKey: true } }))?.idempotencyKey ?? "";
+  const date = /:(\d{4}-\d{2}-\d{2})$/.exec(key)?.[1] ?? localDate(new Date(), DEFAULT_TZ);
   const named = alerts.map((a) => ({ ...a, ruleName: a.rule.name || RULES[a.rule.type].name }));
   const summary = orgId ? await aiSummary(orgId, named) : null;
   return digestBody(named, summary, process.env.APP_URL ?? "http://localhost:3000", date);
