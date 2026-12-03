@@ -18,6 +18,8 @@ Sales, orders, products, inventory, availability and pricing in one dashboard.
 7. [Rollback](#7-rollback)
 8. [Project structure](#8-project-structure)
 
+Local configuration lives in **one** git-ignored file, `.env` (copy `.env.example`, which has names only, no secrets). `npm run dev` and `npm run worker` both read it.
+
 Reports, background tasks and SMTP email (setup, worker, scheduler, dry-run): [docs/REPORTS.md](docs/REPORTS.md).
 Alerts and the dark store action plan (AI agent): [docs/ALERTS_AND_ACTION_PLAN.md](docs/ALERTS_AND_ACTION_PLAN.md).
 
