@@ -58,3 +58,22 @@ describe("storage", () => {
     expect(verifyDownload(7n, s.exp, "", now)).toBe("invalid");
   });
 });
+
+describe("report folder", () => {
+  it("an unwritable folder is a clear, non-retryable error", async () => {
+    const { chmodSync, mkdtempSync: mk } = await import("node:fs");
+    const ro = mk(path.join(tmpdir(), "qcp-ro-"));
+    chmodSync(ro, 0o500);
+    const prev = process.env.REPORT_STORAGE_DIR;
+    process.env.REPORT_STORAGE_DIR = path.join(ro, "reports");
+    try {
+      const { vi } = await import("vitest");
+      vi.resetModules();
+      const s = await import("./storage");
+      await expect(s.ensureStorage()).rejects.toMatchObject({ code: "storage_not_writable", retryable: false });
+    } finally {
+      process.env.REPORT_STORAGE_DIR = prev;
+      chmodSync(ro, 0o700); rmSync(ro, { recursive: true, force: true });
+    }
+  });
+});

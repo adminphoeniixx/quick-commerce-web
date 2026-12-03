@@ -158,6 +158,14 @@ function summaryReport(type: string, title: string, description: string): Report
   };
 }
 
+/** Newest completed action plan on or before the report's end date. */
+async function latestPlan(c: ReportCtx) {
+  return prisma.expansionRun.findFirst({
+    where: { status: "completed", snapshotDate: { lte: new Date(`${c.to}T00:00:00Z`) }, ...(c.brandId != null ? { brandId: c.brandId } : { orgId: c.orgId }) },
+    orderBy: { snapshotDate: "desc" },
+  });
+}
+
 export const REPORTS: ReportDef[] = [
   {
     type: "daily_sales", title: "Daily Sales Report", description: "Units and gross sales per day and product (sold orders only).", category: "sales",
@@ -228,6 +236,33 @@ export const REPORTS: ReportDef[] = [
         FROM "AdCampaignDaily" d LEFT JOIN "AdCampaign" ac ON ac."brandId" = d."brandId" AND ac."platformId" = d."platformId" AND ac."campaignId" = d."campaignId"
         WHERE ${brand(c, "d.")} AND ${range(c, `d."date"`)} GROUP BY d."campaignId" ORDER BY spend DESC`;
       yield* once(r.map((x) => ({ campaign: x.name, spend: n(x.spend), impressions: n(x.impressions), qty: x.qty, sales: n(x.sales), roas: x.spend ? Math.round((x.sales / x.spend) * 100) / 100 : null })));
+    },
+  },
+  {
+    type: "dark_store_action_plan", title: "Dark Store Action Plan", description: "Products that may be delisted from dark stores, Blinkit recalls and launch opportunities, with causes and suggested actions (latest location snapshot).", category: "inventory",
+    columns: [{ key: "bucket", label: "Group", type: "text" }, { key: "product", label: "Product", type: "text" }, { key: "store", label: "Dark store", type: "text" }, { key: "city", label: "City", type: "text" },
+      { key: "level", label: "Level", type: "text" }, { key: "daysLeft", label: "Days left", type: "number" }, { key: "atStake", label: "Sales at stake", type: "money" },
+      { key: "causes", label: "Causes", type: "text" }, { key: "action", label: "Suggested action", type: "text" }, { key: "ai", label: "AI verdict", type: "text" }],
+    async summary(c) {
+      const run = await latestPlan(c);
+      if (!run) return { metrics: [{ label: "Action plan", value: "No location data yet" }], warnings: ["No dark store action plan yet: refresh location data first."] };
+      const n = (run.counts ?? {}) as Record<string, number>;
+      return { metrics: [{ label: "Snapshot", value: run.snapshotDate.toISOString().slice(0, 10), type: "date" as const }, { label: "May be delisted", value: n.delist_risk ?? 0 }, { label: "Sales at stake", value: run.atStake ?? 0, type: "money" as const },
+        { label: "Blinkit recalls", value: n.recall ?? 0 }, { label: "Launch opportunities", value: n.launch ?? 0 }, { label: "Beating target", value: n.leader ?? 0 }] };
+    },
+    async *rows(c) {
+      const run = await latestPlan(c);
+      if (!run) return;
+      const LABEL: Record<string, string> = { delist_risk: "May be delisted", recall: "Blinkit recall", launch: "Launch opportunity" };
+      let after = 0n;
+      for (;;) {
+        const lines = await prisma.expansionAction.findMany({ where: { runId: run.id, bucket: { in: ["delist_risk", "recall", "launch"] }, status: { not: "dismissed" }, id: { gt: after } }, orderBy: { id: "asc" }, take: CHUNK });
+        if (!lines.length) return;
+        yield lines.map((l) => ({ bucket: LABEL[l.bucket] ?? l.bucket, product: l.productName, store: l.storeName, city: l.cityName, level: l.level, daysLeft: l.daysLeft, atStake: l.atStake,
+          causes: ((l.tags as string[]) ?? []).join(", "), action: ((l.actions as { label: string }[]) ?? [])[0]?.label ?? null, ai: (l.ai as { verdict?: string } | null)?.verdict ?? null }));
+        after = lines[lines.length - 1].id;
+        if (lines.length < CHUNK) return;
+      }
     },
   },
   summaryReport("daily_operations_summary", "Daily Operations Summary", "Sales, cancellations, stock and ads for one day, against the day before."),

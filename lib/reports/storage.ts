@@ -2,8 +2,10 @@
 // time-limited download links. A file is only ever served through /api/reports/runs/[id]/download after
 // the signature, expiry and the caller's org permission all check out.
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { mkdir, readdir, rm, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { access, mkdir, readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
+import { TaskError } from "@/lib/tasks/runner";
 
 export const STORAGE_DIR = path.resolve(/* turbopackIgnore: true */ process.env.REPORT_STORAGE_DIR || path.join(process.cwd(), "storage", "reports"));
 export const FILE_EXPIRY_HOURS = Number(process.env.REPORT_FILE_EXPIRY_HOURS ?? 24);
@@ -17,7 +19,16 @@ export function filePath(key: string) {
   return p;
 }
 
-export async function ensureStorage() { await mkdir(STORAGE_DIR, { recursive: true }); }
+/** Creates the folder and proves the app can write to it; otherwise a clear, non-retryable error. */
+export async function ensureStorage() {
+  try {
+    await mkdir(STORAGE_DIR, { recursive: true });
+    await access(STORAGE_DIR, constants.W_OK);
+  } catch (e) {
+    throw new TaskError("storage_not_writable", "The report folder on the server is not writable", false,
+      `${STORAGE_DIR} (${(e as NodeJS.ErrnoException).code ?? "error"}): mount a volume there owned by the app user, or set REPORT_STORAGE_DIR`);
+  }
+}
 
 /** "Daily Sales Report - 27 Nov 2026" → "daily-sales-report-27-nov-2026.pdf" (letters, digits, dashes only). */
 export function safeFileName(title: string, ext: string) {

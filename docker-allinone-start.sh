@@ -6,8 +6,8 @@ set -euo pipefail
 
 # Root only fixes volume ownership (hosts mount volumes root-owned), then re-runs as pwuser.
 if [ "$(id -u)" = "0" ]; then
-  mkdir -p /app/.import-staging "${PROFILE_DIR:-/data/profiles}"
-  chown -R pwuser:pwuser /app/.import-staging "${PROFILE_DIR:-/data/profiles}"
+  mkdir -p /app/.import-staging "${PROFILE_DIR:-/data/profiles}" "${REPORT_STORAGE_DIR:-/app/storage/reports}"
+  chown -R pwuser:pwuser /app/.import-staging "${PROFILE_DIR:-/data/profiles}" "${REPORT_STORAGE_DIR:-/app/storage/reports}"
   HOME=/home/pwuser exec setpriv --reuid=pwuser --regid=pwuser --init-groups "$0" "$@"
 fi
 

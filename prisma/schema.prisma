@@ -74,6 +74,16 @@ enum AlertType {
   PRICE_CHANGE
   SALES_ANOMALY
   LOW_STOCK
+  AVAILABILITY_DROP
+  RANK_DROP
+  AD_SPEND_SPIKE
+  DELIST_RISK
+}
+
+enum AlertSeverity {
+  info
+  warning
+  critical
 }
 
 enum AlertStatus {
@@ -165,6 +175,7 @@ model Organization {
   taskJobs                        TaskJob[]
   emailJobs                       EmailJob[]
   reportSettings                  ReportSettings?
+  expansionRuns                   ExpansionRun[]
   auditLogs                       AuditLog[]
   invitations                     Invitation[]
   visibility                      VisibilityObservation[]
@@ -713,14 +724,19 @@ model Invoice {
 
 // ====================== alerts & reports ======================
 model AlertRule {
-  id        BigInt    @id @default(autoincrement())
-  orgId     BigInt
-  brandId   BigInt?
-  type      AlertType
-  config    Json
-  channels  Json // ['email', ...]
-  enabled   Boolean   @default(true)
-  createdAt DateTime  @default(now())
+  id              BigInt    @id @default(autoincrement())
+  orgId           BigInt
+  brandId         BigInt?
+  type            AlertType
+  config          Json
+  channels        Json // ['email', ...]
+  enabled         Boolean   @default(true)
+  createdAt       DateTime  @default(now())
+  name            String    @default("")
+  cooldownMinutes Int       @default(1440) // the same item does not alert again within this window
+  recipients      Json      @default("[]") // empty = Reports › Settings default recipients
+  lastEvaluatedAt DateTime?
+  updatedAt       DateTime  @default(now()) @updatedAt
 
   org    Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
   alerts Alert[]
@@ -729,17 +745,26 @@ model AlertRule {
 }
 
 model Alert {
-  id          BigInt      @id @default(autoincrement())
-  alertRuleId BigInt
-  orgId       BigInt
-  payload     Json
-  status      AlertStatus @default(NEW)
-  triggeredAt DateTime    @default(now())
+  id             BigInt        @id @default(autoincrement())
+  alertRuleId    BigInt
+  orgId          BigInt
+  payload        Json
+  status         AlertStatus   @default(NEW)
+  triggeredAt    DateTime      @default(now())
+  brandId        BigInt?
+  severity       AlertSeverity @default(warning)
+  title          String        @default("")
+  entity         String? // what it is about: "sku:…", "store:…|product:…", "keyword:…|area:…"
+  dedupeKey      String?       @unique // rule + entity + window: never two alerts for the same thing
+  acknowledgedAt DateTime?
+  acknowledgedBy BigInt?
+  emailJobId     BigInt? // the digest email it went out in
 
   rule AlertRule    @relation(fields: [alertRuleId], references: [id], onDelete: Cascade)
   org  Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
 
   @@index([orgId, triggeredAt])
+  @@index([orgId, status])
 }
 
 model Report {
@@ -840,6 +865,79 @@ model ReportSettings {
   updatedAt DateTime @default(now()) @updatedAt
 
   org Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+}
+
+// Dark store action plan (lib/expansion): one run per brand × location snapshot.
+model ExpansionRun {
+  id           BigInt    @id @default(autoincrement())
+  orgId        BigInt
+  brandId      BigInt
+  platformId   Int
+  snapshotDate DateTime  @db.Date
+  status       String    @default("running") // running | completed | failed
+  counts       Json? // per bucket
+  atStake      Float? // ₹ of sales at risk across delist-risk items
+  aiMode       String? // multi-agent | deterministic-fallback | not-needed
+  model        String?
+  error        String?
+  createdAt    DateTime  @default(now())
+  finishedAt   DateTime?
+
+  org     Organization      @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  actions ExpansionAction[]
+
+  @@unique([brandId, platformId, snapshotDate])
+  @@index([orgId, createdAt])
+}
+
+// One product × dark store line of the action plan, with the suggested actions and the seller's decision.
+model ExpansionAction {
+  id          BigInt    @id @default(autoincrement())
+  runId       BigInt
+  orgId       BigInt
+  brandId     BigInt
+  facilityId  Int
+  cityName    String
+  storeName   String
+  productId   String
+  productName String
+  level       String?
+  bucket      String // delist_risk | recall | launch | leader
+  score       Float
+  atStake     Float? // ₹ sales gap to target over the days left
+  daysLeft    Int?
+  tags        Json // root causes: stock, visibility, ads, quality
+  actions     Json // suggested actions
+  metrics     Json
+  ai          Json? // specialist reviews + verdict
+  status      String    @default("open") // open | accepted | dismissed | done
+  decidedBy   BigInt?
+  decidedAt   DateTime?
+  outcome     String? // next snapshot: met_target | still_live | delisted
+  outcomeAt   DateTime?
+
+  run ExpansionRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([runId, bucket, score])
+  @@index([brandId, productId, facilityId])
+}
+
+// Every LLM call: model, prompt version, size and outcome (never the prompt content) for cost and quality.
+model AiCall {
+  id               BigInt   @id @default(autoincrement())
+  orgId            BigInt?
+  purpose          String
+  model            String
+  promptVersion    String
+  inputHash        String
+  promptTokens     Int?
+  completionTokens Int?
+  ms               Int
+  ok               Boolean
+  error            String?
+  createdAt        DateTime @default(now())
+
+  @@index([purpose, createdAt])
 }
 
 // One background task (lib/tasks): report generation, email send, scheduled runs.

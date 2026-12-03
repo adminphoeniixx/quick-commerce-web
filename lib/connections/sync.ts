@@ -189,7 +189,10 @@ export async function runBrowserSync(connectionId: bigint, trigger: SyncTrigger,
     // Fresh Ads data: let the growth agents learn from any new bid changes / launches in it.
     if (okCount && c.platform.slug === "blinkit-ads") await import("@/lib/ads/growth-history").then((m) => m.scheduleHistoryLearning(c.orgId, c.brandId)).catch((error) => logger.error("growth.history_schedule_failed", { error }));
     // Fresh dark-store data: refresh the area ranks the seller checked recently (runs after this sync, within the search budget).
-    if (okCount && trigger === "locations") void import("@/lib/seller/area-rank").then((m) => m.rerunRecentAreaRanks(c.id)).catch((error) => logger.error("area_rank.rerun_failed", { error }));
+    // Area ranks: re-checked later, not right after the long Seller Hub run (blinkit.com 429s that).
+    if (okCount && trigger === "locations") void import("@/lib/seller/area-rank").then((m) => m.scheduleAreaRerun(c.id)).catch((error) => logger.error("area_rank.schedule_failed", { error }));
+    // New data in: rebuild the dark store action plan (locations) and re-check the alerts this data affects.
+    if (okCount) void import("@/lib/alerts/hooks").then((m) => m.afterSync({ orgId: c.orgId, brandId: c.brandId, platformId: c.platformId, platformSlug: c.platform.slug, trigger, opts }));
     return `ok: ${okCount}/${results.length} reports, ${orders} rows`;
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);

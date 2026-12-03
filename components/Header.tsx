@@ -4,6 +4,7 @@ import { useState } from "react";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
 import { Calendar, Download, LogOut, Users, ShieldCheck, ChevronDown, Check, UploadCloud, Crown } from "lucide-react";
+import { AlertBell } from "@/components/AlertBell";
 import { useAuth } from "@/components/auth/AuthProvider";
 
 // Section name shown in the top bar, from the current route (longest prefix wins).
@@ -89,6 +90,7 @@ export function Header() {
           style={{ borderColor: "var(--border)", background: "var(--surface)" }}>
           <Calendar size={15} style={{ color: "var(--muted)" }} /> Last 30 days
         </span>
+        <AlertBell />
         <Link href="/api/analytics/export?format=xlsx" aria-label="Download report" className="grid h-9 w-9 place-items-center rounded-[10px] border"
           style={{ borderColor: "var(--border)", background: "var(--surface)", color: "var(--ink-2)" }}>
           <Download size={17} />

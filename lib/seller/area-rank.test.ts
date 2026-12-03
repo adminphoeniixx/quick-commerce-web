@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pickAreaReruns } from "./area-rank";
+import { AUTO_AREAS, isSearchPushback, pickAreaReruns } from "./area-rank";
 
 describe("pickAreaReruns", () => {
   const at = (h: number) => new Date(Date.UTC(2026, 10, 27, h));
@@ -16,5 +16,13 @@ describe("pickAreaReruns", () => {
       { facilityId: 1, location: "Sector 54, Gurugram", keywords: ["date crunch", "trail mix"] },
       { facilityId: 2, location: "Delhi", keywords: ["makhana"] },
     ]);
+  });
+
+  it("re-checks one store per refresh by default", () => { expect(AUTO_AREAS).toBe(1); });
+  it("recognises blinkit.com push-back errors", () => {
+    expect(isSearchPushback("blinkit.com answered HTTP 429 on 'super seeds mix': stopping. Do not retry today.")).toBe(true);
+    expect(isSearchPushback("blinkit.com is asking for a captcha: stopping.")).toBe(true);
+    expect(isSearchPushback("No delivery location set on blinkit.com: give an area + city")).toBe(false);
+    expect(isSearchPushback(null)).toBe(false);
   });
 });
