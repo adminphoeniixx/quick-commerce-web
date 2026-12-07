@@ -31,7 +31,7 @@ export async function scopeFor(orgId: bigint, brandId: bigint): Promise<AdsScope
   const rows = await prisma.platform.findMany({ where: { slug: { in: [ADS_PLATFORM, "blinkit"] } }, select: { id: true, slug: true } });
   const ads = rows.find((r) => r.slug === ADS_PLATFORM)?.id;
   if (!ads) throw new Error("Blinkit Ads platform is not set up (run migrations)");
-  return { orgId, brandId, platformId: ads, sellerPlatformId: rows.find((r) => r.slug === "blinkit")?.id ?? null, url: new URL(`${appUrl}/internal/growth?brandId=${brandId}`) };
+  return { orgId, brandId, platformId: ads, sellerPlatformId: rows.find((r) => r.slug === "blinkit")?.id ?? null, url: new URL(`${appUrl}/internal/growth?brandId=${brandId}`), platform: ADS_PLATFORM };
 }
 
 async function notify(goalId: bigint, fallback: string, subject: string, body: string) {

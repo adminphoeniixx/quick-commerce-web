@@ -42,3 +42,14 @@ describe("all four platform adapters exist with required columns", () => {
     });
   }
 });
+
+describe("instamart sales adapter: Brand Portal Sales Summary report", () => {
+  it("reads the portal's columns, including the date-time ORDERED_DATE and product details", () => {
+    const { rows, errors } = getAdapter("instamart").parse([
+      { BRAND: "FROZEN FUN", ORDERED_DATE: "2026-11-29T00:00:00.000Z", CITY: "delhi", AREA_NAME: "Saket", STORE_ID: "1203", L3_CATEGORY: "Ice Cream Cup",
+        PRODUCT_NAME: "FROZEN FUN Belgian Chocolate Ice Cream Cup", ITEM_CODE: "DL8UUPI0JR", BASE_MRP: "210", UNITS_SOLD: "3", GMV: "630" },
+    ]);
+    expect(errors).toHaveLength(0);
+    expect(rows[0]).toMatchObject({ skuCode: "DL8UUPI0JR", date: "2026-11-29", gmv: 630, unitsSold: 3, productName: "FROZEN FUN Belgian Chocolate Ice Cream Cup", mrp: 210, category: "Ice Cream Cup" });
+  });
+});

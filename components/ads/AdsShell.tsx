@@ -18,7 +18,8 @@ export interface AdsMeta {
   connection: { id: string; status: string; lastVerifiedAt: string | null; lastError: string | null } | null;
 }
 export interface Metrics { spend: number; impressions: number; sales: number; atc: number; directAtc: number; indirectAtc: number; directSales: number; indirectSales: number; qty: number; newUsers: number; roas: number | null; directRoas: number | null; cpm: number | null; ctr: number | null; costPerAtc: number | null; atcRate: number | null; acos: number | null }
-export interface AdsCtx { brandId: string; meta: AdsMeta; version: number; dates: DateSelection; query: string }
+export type AdsPlatform = "blinkit-ads" | "instamart-ads";
+export interface AdsCtx { brandId: string; meta: AdsMeta; version: number; dates: DateSelection; query: string; platform: AdsPlatform }
 
 const TABS = [
   { href: "/dashboard/ads", label: "Overview" },
@@ -28,6 +29,9 @@ const TABS = [
   { href: "/dashboard/ads/insights", label: "Account & insights" },
   { href: "/dashboard/ads/growth", label: "Growth plan" },
 ];
+// Instamart Ads is imported read-only by the local agent (instamart_sync): campaign data only.
+const INSTAMART_TABS = new Set(["/dashboard/ads", "/dashboard/ads/campaigns"]);
+const PLATFORM_LABEL: Record<AdsPlatform, string> = { "blinkit-ads": "Blinkit Ads · brands.blinkit.com", "instamart-ads": "Instamart Ads · partner.instamart.in" };
 export const inr = (n: number | null | undefined) => (n == null ? "—" : "₹" + Math.round(n).toLocaleString("en-IN"));
 
 function defaultRange(meta: AdsMeta) {
@@ -50,6 +54,9 @@ export function AdsShell({ title, subtitle, children, dated = true, allowEmpty =
   const [syncSince, setSyncSince] = useState(0);
   const [note, setNote] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [dates, setDates] = useState<DateSelection | null>(null);
+  const [platform, setPlatform] = useState<AdsPlatform>("blinkit-ads");
+  useEffect(() => { if (localStorage.getItem("qcp-ads-platform") === "instamart-ads") setPlatform("instamart-ads"); }, []);
+  const instamart = platform === "instamart-ads";
 
   useEffect(() => {
     apiGet<{ brands: { id: string; name: string }[] }>("/api/brands").then((b) => {
@@ -61,14 +68,14 @@ export function AdsShell({ title, subtitle, children, dated = true, allowEmpty =
 
   const loadMeta = useCallback(async () => {
     if (!brandId) return null;
-    const m = await apiGet<AdsMeta>(`/api/ads/meta?brandId=${brandId}`).catch(() => null);
+    const m = await apiGet<AdsMeta>(`/api/ads/meta?brandId=${brandId}&platform=${platform}`).catch(() => null);
     setMeta(m);
     return m;
-  }, [brandId]);
+  }, [brandId, platform]);
   useEffect(() => { loadMeta(); }, [loadMeta]);
 
   const available = useMemo(() => meta ? { from: meta.from ?? defaultRange(meta).from, to: meta.to ?? defaultRange(meta).to } : null, [meta]);
-  useEffect(() => { if (meta) setDates({ range: defaultRange(meta), preset: "custom", compare: false, comparison: null }); }, [meta?.from, meta?.to, brandId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (meta) setDates({ range: defaultRange(meta), preset: "custom", compare: false, comparison: null }); }, [meta?.from, meta?.to, brandId, platform]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onSyncFinished = useCallback(async (ok: boolean) => {
     const m = await loadMeta();
@@ -85,14 +92,20 @@ export function AdsShell({ title, subtitle, children, dated = true, allowEmpty =
 
   const c = meta?.connection;
   const a = meta?.account;
-  const query = dates ? `brandId=${brandId}&from=${dates.range.from}&to=${dates.range.to}` : `brandId=${brandId}`;
+  const query = (dates ? `brandId=${brandId}&from=${dates.range.from}&to=${dates.range.to}` : `brandId=${brandId}`) + `&platform=${platform}`;
+  const tabs = instamart ? TABS.filter((t) => INSTAMART_TABS.has(t.href)) : TABS;
+  const blocked = instamart && !INSTAMART_TABS.has(TABS.find((t) => t.href !== "/dashboard/ads" && path.startsWith(t.href))?.href ?? "/dashboard/ads");
   return (
     <div>
-      <PageHeader eyebrow="Blinkit Ads · brands.blinkit.com" title={title} subtitle={subtitle} actions={<>
+      <PageHeader eyebrow={PLATFORM_LABEL[platform]} title={title} subtitle={subtitle} actions={<>
+        <select aria-label="Ads platform" className={field} style={fieldStyle} value={platform} onChange={(e) => { const v = e.target.value as AdsPlatform; setMeta(null); setDates(null); setPlatform(v); localStorage.setItem("qcp-ads-platform", v); }}>
+          <option value="blinkit-ads">Blinkit Ads</option>
+          <option value="instamart-ads">Instamart Ads</option>
+        </select>
         <select aria-label="Brand" className={field} style={fieldStyle} value={brandId} onChange={(e) => { setBrandId(e.target.value); localStorage.setItem("qcp-seller-brand", e.target.value); }}>
           {brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
         </select>
-        {c?.status === "CONNECTED" ? (
+        {instamart ? null : c?.status === "CONNECTED" ? (
           <button onClick={syncNow} disabled={syncing} className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-[13px] font-semibold" style={{ background: "var(--accent)", color: "var(--plane)" }}>
             {syncing ? <Loader2 size={15} className="animate-spin" /> : <RefreshCw size={15} />}{syncing ? "Syncing…" : "Sync now"}
           </button>
@@ -106,7 +119,7 @@ export function AdsShell({ title, subtitle, children, dated = true, allowEmpty =
         {a && <span className="inline-flex items-center gap-1.5 font-semibold" style={{ color: "var(--ink)" }}><Wallet size={14} />Ads wallet {inr(a.walletBalance)}{a.creditBalance ? ` · credit ${inr(a.creditBalance)}` : ""}</span>}
         {a?.advertiserName && <span>{a.advertiserName}</span>}
         {meta && <span>{meta.campaigns.active} active of {meta.campaigns.total} campaigns</span>}
-        <span>{c?.status === "CONNECTED" ? `Connected · last sync ${c.lastVerifiedAt ? new Date(c.lastVerifiedAt).toLocaleString() : "pending"}` : c?.status === "ERROR" ? (c.lastError ?? "Needs reconnect") : meta?.from ? "Imported by the local agent (blinkit_ads_sync) · connect Blinkit Ads for one-click Sync now" : "Blinkit Ads is not connected for this brand."}</span>
+        <span>{instamart ? (meta?.from ? "Imported from the Instamart Brand Portal by the local agent (instamart_sync)" : "No Instamart Ads data yet: run instamart_sync from the local agent") : c?.status === "CONNECTED" ? `Connected · last sync ${c.lastVerifiedAt ? new Date(c.lastVerifiedAt).toLocaleString() : "pending"}` : c?.status === "ERROR" ? (c.lastError ?? "Needs reconnect") : meta?.from ? "Imported by the local agent (blinkit_ads_sync) · connect Blinkit Ads for one-click Sync now" : "Blinkit Ads is not connected for this brand."}</span>
         {meta?.from && <span>data {meta.from} – {meta.to}</span>}
       </div>
       {syncing && c && (
@@ -117,7 +130,7 @@ export function AdsShell({ title, subtitle, children, dated = true, allowEmpty =
       )}
       {note && <p className="mt-2 rounded-lg border px-3 py-2 text-xs" style={{ borderColor: note.kind === "ok" ? "var(--border)" : "var(--crit)", color: note.kind === "ok" ? "var(--ink)" : "var(--crit)" }}>{note.text}</p>}
       <nav className="mt-4 flex gap-1 overflow-x-auto border-b" style={{ borderColor: "var(--border)" }} aria-label="Blinkit Ads">
-        {TABS.map((t) => {
+        {tabs.map((t) => {
           const active = t.href === "/dashboard/ads" ? path === t.href : path.startsWith(t.href);
           return <Link key={t.href} href={t.href} className="-mb-px whitespace-nowrap border-b-2 px-3 py-2 text-[13px] font-semibold"
             style={{ borderColor: active ? "var(--accent)" : "transparent", color: active ? "var(--ink)" : "var(--muted)" }}>{t.label}</Link>;
@@ -125,9 +138,10 @@ export function AdsShell({ title, subtitle, children, dated = true, allowEmpty =
       </nav>
       {dated && dates && available && meta?.from && <div className="mt-4"><DateRangeFilter value={dates} available={available} onChange={setDates} allowCompare={false} /></div>}
       <div className="mt-5">
-        {!brandId || !meta || !dates ? <p className="py-10 text-center text-sm" style={{ color: "var(--muted)" }}>Loading…</p>
-          : !allowEmpty && !meta.from && !meta.account ? <Empty text="No Blinkit Ads data yet. Connect Blinkit Ads under Connections (log in with the sign-in link Blinkit emails you), then press Sync now." />
-          : children({ brandId, meta, version, dates, query })}
+        {blocked ? <Empty text="This page is for Blinkit Ads only. Instamart Ads has Overview and Campaigns." />
+          : !brandId || !meta || !dates ? <p className="py-10 text-center text-sm" style={{ color: "var(--muted)" }}>Loading…</p>
+          : !allowEmpty && !meta.from && !meta.account ? <Empty text={instamart ? "No Instamart Ads data yet. Log in to partner.instamart.in in the agent Chrome and run instamart_sync." : "No Blinkit Ads data yet. Connect Blinkit Ads under Connections (log in with the sign-in link Blinkit emails you), then press Sync now."} />
+          : children({ brandId, meta, version, dates, query, platform })}
       </div>
     </div>
   );

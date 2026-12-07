@@ -56,6 +56,21 @@ Login works with an email sign-in link, not a password or OTP:
 - From Claude Code, the `qcp-browser` MCP server in `../.mcp.json` exposes the same tools. Call
   `blinkit_brands_request_login_link`, then give Claude the URL for `blinkit_brands_login_magic_link`.
 
+## Instamart Brand Portal (partner.instamart.in)
+
+- Log in once in the agent Chrome: open `https://partner.swiggy.com/instamart/advertisement`
+  (it redirects to `partner.instamart.in`), enter your email and type the OTP yourself. The agent
+  never types OTPs. The login stays in the agent Chrome profile.
+- `instamart_sync(mode="recent"|"full", sales=True, ads=True)` uses the portal's own reports
+  (read-only; the reports also appear in the portal's "Available Reports" list):
+  - **Sales**: Sales Summary report (day × dark store × product, units and GMV at MRP), in 31-day
+    windows (the portal's limit) → imported as Instamart sales.
+  - **Ads**: campaign Summary (1 year) + Date × Campaign daily reports (90-day windows) → shown on the
+    Ads pages when **Instamart Ads** is chosen at the top (Overview and Campaigns; read-only).
+  - `recent` = sales 31 days + ads 14 days; `full` = one year of both (about 17 reports, 10–20 min).
+- The portal signs its API calls in the browser, so the agent never calls the API itself: it presses
+  **Generate Report** and only sets the date range (and ads report type) on that request.
+
 ## MCP tools
 
 | Tool | What it does |
@@ -65,6 +80,7 @@ Login works with an email sign-in link, not a password or OTP:
 | `blinkit_brands_request_login_link` | Enter your email on brands.blinkit.com and request the sign-in link |
 | `blinkit_brands_login_magic_link` | Open the sign-in URL from the email (it is never stored or returned) |
 | `blinkit_ads_sync` | Pull Blinkit Ads (wallet, campaigns, daily, keywords) into the QCP admin |
+| `instamart_sync` | Pull Instamart sales and Instamart Ads (campaigns, daily) from partner.instamart.in reports |
 | `browser_snapshot` | Return page text, interactive elements and block/captcha/login flags |
 | `browser_click` | Click an element |
 | `browser_fill` | Fill an input or choose a select option |

@@ -9,6 +9,7 @@ import json
 import os
 import re
 import time
+from datetime import timedelta
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -33,7 +34,8 @@ CDP_URL = os.environ.get("CHROME_CDP_URL", "http://127.0.0.1:9222")
 
 PLATFORM_HOSTS = {
     "blinkit.com": "blinkit", "grofers.com": "blinkit", "zeptonow.com": "zepto",
-    "swiggy.com": "instamart", "bigbasket.com": "bigbasket",
+    "swiggy.com": "instamart", "instamart.in": "instamart",  # partner.swiggy.com redirects to partner.instamart.in
+    "bigbasket.com": "bigbasket",
 }
 # Test-only extra hosts (e.g. "127.0.0.1"), mapped to platform "blinkit".
 EXTRA_HOSTS = [h for h in os.environ.get("QCP_EXTRA_ALLOWED_HOSTS", "").split(",") if h]
@@ -355,6 +357,84 @@ async def blinkit_ads_sync(mode: str = "recent", brand_id: str = "", target: str
         result = await qcp(target).import_ads(reports, brand_id or None)
     return out({"synced": failed is None, "target": qcp(target).target, "mode": mode, "apiCalls": api.calls, "steps": steps,
                 **({"failure": failed} if failed else {}), "qcp": result.get("results")})
+
+
+# ── Instamart Brand Portal (partner.instamart.in): sales + ads reports ──────────────
+@mcp.tool()
+async def instamart_sync(mode: str = "recent", sales: bool = True, ads: bool = True, brand_id: str = "", target: str = "") -> str:
+    """Pull the logged-in Instamart Brand Portal into QCP using the portal's own reports (read-only).
+    sales: Sales Summary (day x dark store x product units + GMV) -> Instamart sales import.
+    ads: campaign summary (1 year) + daily campaign performance -> Ads pages (platform instamart-ads).
+    mode recent = sales last 31 days, ads daily last 14 days; full = 1 year of both (12 sales
+    reports, 4 ads daily reports). Reports take a few minutes each to build; this waits up to
+    20 minutes. Needs an Instamart login (email + OTP) in the agent Chrome. target: "live" | "local"."""
+    import instamart as im
+    if mode not in ("recent", "full"):
+        raise ValueError("mode must be recent or full")
+    page = await im.portal_page(await context())
+    portal = im.Portal(page)
+    end = im.ist_today() - timedelta(days=1)  # the portal refreshes yesterday's data in the morning
+    steps, failed, out_qcp = [], None, {}
+    stamp = time.strftime("%Y%m%d%H%M%S")
+    try:
+        await im.ensure_logged_in(page)
+        sales_ranges, ad_names = [], {}
+        if sales:
+            start = end - timedelta(days=364 if mode == "full" else im.SALES_MAX_DAYS - 1)
+            for a, b in im.windows(start, end, im.SALES_MAX_DAYS):
+                sales_ranges.append(await portal.request_sales(a, b)); await page.wait_for_timeout(2000)
+        if ads:
+            s_from = end - timedelta(days=im.ADS_SUMMARY_MAX_DAYS - 1)
+            ad_names[f"qcp_summary_{stamp}"] = ("REPORT_TYPE_SUMMARY", s_from, end)
+            d_from = end - timedelta(days=364 if mode == "full" else 13)
+            for i, (a, b) in enumerate(im.windows(d_from, end, im.ADS_DAILY_MAX_DAYS)):
+                ad_names[f"qcp_daily{i}_{stamp}"] = ("REPORT_TYPE_CAMPAIGN_X_DATE", a, b)
+            for name, (rtype, a, b) in ad_names.items():
+                await portal.request_ads(rtype, a, b, name); await page.wait_for_timeout(2000)
+        steps.append({"step": "requested", "sales": len(sales_ranges), "ads": len(ad_names)})
+
+    except im.InstamartError as e:
+        failed = {"code": e.code, "reason": str(e)}
+        sales_ranges, ad_names = [], {}
+    # Each part imports on its own: a QCP error on sales must not lose the ads reports (and the reverse).
+    try:
+        if sales_ranges:
+            urls = await portal.wait_sales(sales_ranges)
+            imported = []
+            for (a, b) in sales_ranges:
+                f = DOWNLOADS / f"instamart_sales_{a}_{b}.xlsx"
+                f.write_bytes(await portal.download(urls[(a, b)]))
+                try:
+                    res = await qcp(target).upload(f, "instamart", "sales", brand_id or None)
+                except RuntimeError as e:
+                    if "no data rows" not in str(e):
+                        raise
+                    res = {"rows": 0, "note": "no sales in this window"}  # the portal sends an empty sheet
+                imported.append({"from": a, "to": b, "qcp": res})
+            out_qcp["sales"] = imported
+            steps.append({"step": "sales", "ok": True, "files": len(imported)})
+    except Exception as e:  # noqa: BLE001 - reported back to the caller
+        steps.append({"step": "sales", "ok": False, "reason": str(e)[:300]})
+        failed = failed or {"code": getattr(e, "code", "qcp_error"), "reason": str(e)[:300]}
+    try:
+        if ad_names:
+            urls = await portal.wait_ads(list(ad_names))
+            reports = []
+            for name, (rtype, a, b) in ad_names.items():
+                rows = im.csv_rows(await portal.download(urls[name]))
+                if rtype == "REPORT_TYPE_SUMMARY":
+                    reports.insert(0, {"type": "ads_campaigns", "data": im.campaigns_payload(rows, a, b)})
+                else:
+                    reports.append({"type": "ads_daily", "data": im.daily_payload(rows, a, b)})
+            res = await qcp(target).import_ads(reports, brand_id or None, platform="instamart-ads")
+            out_qcp["ads"] = res.get("results")
+            steps.append({"step": "ads", "ok": True, "reports": len(reports),
+                          "campaigns": len(reports[0]["data"]["campaigns"]) if reports and reports[0]["type"] == "ads_campaigns" else 0})
+    except Exception as e:  # noqa: BLE001
+        steps.append({"step": "ads", "ok": False, "reason": str(e)[:300]})
+        failed = failed or {"code": getattr(e, "code", "qcp_error"), "reason": str(e)[:300]}
+    return out({"synced": failed is None, "target": qcp(target).target, "mode": mode, "steps": steps, "portal": portal.log,
+                **({"failure": failed} if failed else {}), "qcp": out_qcp})
 
 
 # ── blinkit.com search SEO for Blinkit Ads keywords (services/browser/blinkit_search.py) ─

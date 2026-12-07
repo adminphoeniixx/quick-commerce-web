@@ -86,13 +86,19 @@ export const ADAPTERS: Record<PlatformSlug, SalesAdapter> = {
     asp: ["selling_price", "sp", "asp"],
     discount: ["discount", "discount_pct"],
   }),
+  // Also covers the Brand Portal "Sales Summary" report (partner.instamart.in → Sales → Reports):
+  // BRAND, ORDERED_DATE, CITY, AREA_NAME, STORE_ID, L1..L3_CATEGORY, PRODUCT_NAME, ITEM_CODE, BASE_MRP,
+  // UNITS_SOLD, GMV (GMV is at MRP). One row per day × dark store × product; rows merge per product-day.
   instamart: buildAdapter("instamart", {
-    skuCode: ["Item Code", "item_code", "sku"],
-    date: ["Day", "Date", "date"],
-    gmv: ["Revenue", "revenue", "gmv", "sales"],
-    units: ["Units", "units", "qty"],
+    skuCode: ["Item Code", "ITEM_CODE", "item_code", "sku"],
+    date: ["Day", "Date", "ORDERED_DATE", "date"],
+    gmv: ["Revenue", "GMV", "revenue", "gmv", "sales"],
+    units: ["Units", "UNITS_SOLD", "units", "qty"],
     asp: ["Avg Price", "avg_price", "asp"],
     discount: ["Discount", "discount"],
+    productName: ["PRODUCT_NAME", "Product Name"],
+    mrp: ["BASE_MRP", "MRP"],
+    category: ["L3_CATEGORY", "L2_CATEGORY", "Category"],
   }),
   bigbasket: buildAdapter("bigbasket", {
     skuCode: ["SKUID", "sku_id", "sku"],
