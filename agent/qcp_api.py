@@ -42,8 +42,8 @@ class QcpClient:
         if not self.token:
             raise RuntimeError("QCP login did not return an access token")
 
-    async def import_ads(self, reports: list[dict], brand_id: str | None = None) -> dict:
-        """Blinkit Ads payloads (services/browser/blinkit_ads.py) → POST /api/ads/import."""
+    async def import_ads(self, reports: list[dict], brand_id: str | None = None, platform: str = "blinkit-ads") -> dict:
+        """Ads payloads (services/browser/blinkit_ads.py, instamart.py) → POST /api/ads/import."""
         async with httpx.AsyncClient(timeout=600) as http:
             for attempt in range(2):
                 if not self.token or attempt:
@@ -52,7 +52,7 @@ class QcpClient:
                     f"{self.base}/api/ads/import",
                     headers={"authorization": f"Bearer {self.token}"},
                     cookies={"qcp_org": self.org_cookie} if self.org_cookie else None,
-                    json={"brandId": brand_id or self.brand_id, "reports": reports},
+                    json={"brandId": brand_id or self.brand_id, "platform": platform, "reports": reports},
                 )
                 if r.status_code != 401:
                     break
@@ -126,7 +126,7 @@ class QcpClient:
                 raise RuntimeError(body.get("message") or f"HTTP {r.status_code}")
             return body.get("data", {})
 
-    async def upload(self, path: Path, platform: str, data_type: str) -> dict:
+    async def upload(self, path: Path, platform: str, data_type: str, brand_id: str | None = None) -> dict:
         if data_type not in DATA_TYPES:
             raise ValueError(f"QCP cannot import data_type={data_type!r} yet; file kept at {path}")
         async with httpx.AsyncClient(timeout=120) as http:
@@ -134,7 +134,7 @@ class QcpClient:
                 if not self.token or attempt:
                     await self._login(http)
                 files = {"file": (path.name, path.read_bytes())}
-                data = {"platform": platform, "dataType": data_type, "brandId": self.brand_id}
+                data = {"platform": platform, "dataType": data_type, "brandId": brand_id or self.brand_id}
                 r = await http.post(
                     f"{self.base}/api/imports",
                     headers={"authorization": f"Bearer {self.token}"},

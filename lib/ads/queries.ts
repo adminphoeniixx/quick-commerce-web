@@ -9,24 +9,33 @@ import { requirePermission, resolveOrgId } from "@/lib/rbac/authorize";
 import { NOT_SOLD_STATUS } from "@/lib/channels/ingest";
 
 export const ADS_PLATFORM = "blinkit-ads";
-export interface AdsScope { orgId: bigint; brandId: bigint; platformId: number; sellerPlatformId: number | null; url: URL }
+/** Ads platforms and the seller platform each one's TACoS is measured against. Instamart Ads is read-only here. */
+export const ADS_PLATFORMS = { "blinkit-ads": "blinkit", "instamart-ads": "instamart" } as const;
+export type AdsPlatformSlug = keyof typeof ADS_PLATFORMS;
+export const isAdsPlatform = (v: unknown): v is AdsPlatformSlug => typeof v === "string" && v in ADS_PLATFORMS;
+export interface AdsScope { orgId: bigint; brandId: bigint; platformId: number; sellerPlatformId: number | null; url: URL; platform: AdsPlatformSlug }
 export interface Range { from: Date; to: Date }
 
 const n = (v: unknown) => (v == null ? 0 : Number(v));
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 const ratio = (a: number, b: number) => (b ? a / b : null);
 
-async function platformIds() {
-  const rows = await prisma.platform.findMany({ where: { slug: { in: [ADS_PLATFORM, "blinkit"] } }, select: { id: true, slug: true } });
-  const ads = rows.find((r) => r.slug === ADS_PLATFORM)?.id;
-  if (!ads) throw BadRequest("Blinkit Ads platform is not set up (run migrations)");
-  return { ads, seller: rows.find((r) => r.slug === "blinkit")?.id ?? null };
+async function platformIds(slug: AdsPlatformSlug = ADS_PLATFORM) {
+  const seller = ADS_PLATFORMS[slug];
+  const rows = await prisma.platform.findMany({ where: { slug: { in: [slug, seller] } }, select: { id: true, slug: true } });
+  const ads = rows.find((r) => r.slug === slug)?.id;
+  if (!ads) throw BadRequest(`${slug} platform is not set up (run migrations)`);
+  return { ads, seller: rows.find((r) => r.slug === seller)?.id ?? null };
 }
 
 /** Session + permission + brand-in-org resolution shared by the ads APIs. */
 export async function adsScope(req: Request): Promise<AdsScope> {
   const session = await requireSession(req);
   const url = new URL(req.url);
+  const platformParam = url.searchParams.get("platform") ?? ADS_PLATFORM;
+  if (!isAdsPlatform(platformParam)) throw BadRequest("Unknown ads platform");
+  // Campaign changes, bids and proposals act on Blinkit only; Instamart Ads data is imported, never edited.
+  if (platformParam !== ADS_PLATFORM && req.method !== "GET") throw BadRequest("Instamart Ads is read-only in QCP");
   const orgId = resolveOrgId(session);
   await requirePermission(session, orgId, "sales:read");
   const brandRaw = url.searchParams.get("brandId");
@@ -34,8 +43,8 @@ export async function adsScope(req: Request): Promise<AdsScope> {
     ? await prisma.brand.findFirst({ where: { id: BigInt(brandRaw), orgId }, select: { id: true } })
     : await prisma.brand.findFirst({ where: { orgId }, orderBy: { id: "asc" }, select: { id: true } });
   if (!brand) throw BadRequest("Brand not found");
-  const ids = await platformIds();
-  return { orgId, brandId: brand.id, platformId: ids.ads, sellerPlatformId: ids.seller, url };
+  const ids = await platformIds(platformParam);
+  return { orgId, brandId: brand.id, platformId: ids.ads, sellerPlatformId: ids.seller, url, platform: platformParam };
 }
 
 const where = (s: AdsScope, r: Range) => Prisma.sql`"brandId" = ${s.brandId} AND "platformId" = ${s.platformId} AND date BETWEEN ${r.from} AND ${r.to}`;

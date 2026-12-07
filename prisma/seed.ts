@@ -12,6 +12,7 @@ const PLATFORMS = [
   { slug: "bigbasket", name: "BigBasket", brandColor: "#1baf7a" },
   // Ad account connector (brands.blinkit.com); not a sales channel in analytics filters.
   { slug: "blinkit-ads", name: "Blinkit Ads", brandColor: "#f8cb46" },
+  { slug: "instamart-ads", name: "Instamart Ads", brandColor: "#fc8019" },
 ];
 
 const CITIES = [
