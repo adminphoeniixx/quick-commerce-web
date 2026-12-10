@@ -37,6 +37,7 @@ function InventoryView({ brandId, platform, version }: { brandId: string; platfo
 
   if (error) return <p className="text-[13px]" style={{ color: "var(--crit)" }}>{error}</p>;
   if (!data) return <p className="py-10 text-center text-[13px]" style={{ color: "var(--muted)" }}>Loading…</p>;
+  if (!data.totals && platform === "instamart") return <Empty text="The Instamart Brand Portal does not export stock on hand. Dark store availability for Instamart comes from rank checks on the Locations page." />;
   if (!data.totals) return <Empty text="No stock data yet. Press Sync now: QCP pulls Blinkit's Stock on Hand report with every sync." />;
   const t = data.totals;
   return (

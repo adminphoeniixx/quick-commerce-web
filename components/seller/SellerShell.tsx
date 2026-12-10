@@ -11,7 +11,7 @@ import { PlatformSelector } from "./PlatformSelector";
 import { platformName } from "@/lib/platforms";
 
 export interface SellerMeta {
-  from: string | null; to: string | null; orderLines: number;
+  from: string | null; to: string | null; orderLines: number; source?: "orders" | "daily";
   connection: { id: string; status: string; lastVerifiedAt: string | null; lastError: string | null } | null;
 }
 
@@ -93,7 +93,7 @@ export function SellerShell({ title, subtitle, children }: {
         </>} />
         <p className="mt-2 text-xs" style={{ color: "var(--muted)" }}>
           {c?.status === "CONNECTED" ? `Connected · last successful sync ${c.lastVerifiedAt ? new Date(c.lastVerifiedAt).toLocaleString() : "pending"}` : c?.status === "ERROR" ? (c.lastError ?? "Needs reconnect") : "Blinkit is not connected for this brand."}
-          {meta?.from && ` · data from ${meta.from} to ${meta.to} (${meta.orderLines.toLocaleString("en-IN")} order lines)`}
+          {meta?.from && ` · data from ${meta.from} to ${meta.to} ${meta.source === "daily" ? "(daily product totals)" : `(${meta.orderLines.toLocaleString("en-IN")} order lines)`}`}
         </p>
         {syncing && c && (
           <div className="mt-3 rounded-card border p-4" style={{ borderColor: "var(--border)", background: "var(--surface)" }}>

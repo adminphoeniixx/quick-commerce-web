@@ -64,8 +64,18 @@ export async function adsMeta(s: AdsScope) {
       select: { id: true, status: true, lastVerifiedAt: true, lastError: true },
     }),
   ]);
+  // No daily performance yet (Instamart campaigns all paused or booked): span the campaigns' own dates
+  // so the pages still open on the campaign list with its lifetime numbers.
+  let from = span?.min ? iso(span.min) : null, to = span?.max ? iso(span.max) : null;
+  if (!from && counts.length) {
+    const [c] = await prisma.$queryRaw<{ min: Date | null; max: Date | null }[]>`
+      SELECT MIN("startAt") AS min, MAX(COALESCE("endAt", NOW())) AS max FROM "AdCampaign"
+      WHERE "brandId" = ${s.brandId} AND "platformId" = ${s.platformId}`;
+    const yesterday = new Date(Date.now() - 86400_000);
+    if (c?.min) { from = iso(c.min); to = iso(c.max && c.max < yesterday ? c.max : yesterday); }
+  }
   return {
-    from: span?.min ? iso(span.min) : null, to: span?.max ? iso(span.max) : null, days: n(span?.days),
+    from, to, days: n(span?.days),
     account: account && {
       advertiserName: account.advertiserName, snapshotDate: iso(account.snapshotDate), updatedAt: account.updatedAt,
       walletBalance: account.walletBalance == null ? null : n(account.walletBalance),

@@ -1,7 +1,7 @@
 // Seller catalog with full platform details, plus sales totals per product.
 import { prisma } from "@/lib/db";
 import { handler, ok } from "@/lib/http";
-import { sellerScope } from "@/lib/channels/queries";
+import { sellerScope, metricProducts } from "@/lib/channels/queries";
 import { NOT_SOLD_STATUS } from "@/lib/channels/ingest";
 import { Prisma } from "@prisma/client";
 import { dateRange } from "@/lib/channels/queries";
@@ -13,6 +13,12 @@ export const GET = handler(async (req) => {
   const scope = await sellerScope(req, "product:read");
   const q = scope.url.searchParams.get("q")?.trim();
   const range = dateRange(scope.url);
+  // No catalog export on this platform (Instamart): list the SKUs its sales reports carry.
+  if (!(await prisma.channelProduct.count({ where: { brandId: scope.brandId, platformId: scope.platformId } }))) {
+    const all = await metricProducts(scope, range);
+    const term = q?.toLowerCase();
+    return ok({ products: term ? all.filter((p) => p.name.toLowerCase().includes(term) || p.itemId === q) : all });
+  }
   const salesRange = range ? Prisma.sql`AND "orderDate" BETWEEN ${range.from} AND ${range.to}` : Prisma.empty;
   const [products, sales] = await Promise.all([
     prisma.channelProduct.findMany({
