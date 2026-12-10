@@ -8,8 +8,12 @@ import { parseProductListing, parseSalesSummary, parseStockOnHand } from "@/lib/
 import { ingestCatalog, ingestInventory, ingestOrders, type ChannelCtx } from "@/lib/channels/ingest";
 import { ingestAdReport, isAdReport, AD_REPORT_TYPES } from "@/lib/ads/ingest";
 import { ingestListingSeo } from "@/lib/seo/ingest";
+import { ingestSalesInsights } from "@/lib/insights/ingest";
 import { ingestSearch } from "@/lib/seo/search";
 import { ingestLocationAnalytics } from "@/lib/seller/locations";
+import { parseTabular } from "@/lib/ingest/parse";
+import { getAdapter } from "@/lib/ingest/adapters";
+import { ingestSales } from "@/lib/ingest/ingestSales";
 import { fetchReports, type FetchedReport, type SyncOptions } from "./browser";
 import { BLOCK_CODES, MIN_SCHEDULED_GAP_MS, SEARCH_BLOCK_CODES, pauseConnection, pauseMessage, pauseSearch, searchPauseMessage } from "./guard";
 import { createHash } from "node:crypto";
@@ -18,10 +22,12 @@ const NEEDS_RECONNECT = new Set(["login_required"]); // blocks pause the connect
 const REPORT_LABEL: Record<string, string> = {
   product_listing: "Product list", stock_on_hand: "Stock on hand", listing_seo: "Listing SEO", search_seo: "blinkit.com search SEO", location_analytics: "Location analytics",
   ads_account: "Ad account", ads_campaigns: "Ad campaigns", ads_daily: "Daily ad performance", ads_keywords: "Keyword performance",
+  ads_breakdown: "Ad breakdown (keyword, product, city)", sales_insights: "Sales dashboard (SOV, market share)",
 };
 export type SyncTrigger = "connect" | "manual" | "retry" | "scheduled" | "locations";
 
-async function storeReport(ctx: ChannelCtx, r: FetchedReport, trigger: SyncTrigger, searchFacilityId: number | null = null): Promise<{ ok: boolean; changed: boolean; orders: number; label: string }> {
+/** adsPlatformId: an Instamart connection stores its ad reports under the instamart-ads platform. */
+async function storeReport(ctx: ChannelCtx, r: FetchedReport, trigger: SyncTrigger, searchFacilityId: number | null = null, adsPlatformId: number | null = null): Promise<{ ok: boolean; changed: boolean; orders: number; label: string }> {
   const label = REPORT_LABEL[r.type] ?? `Sales ${r.range}`;
   if (r.status !== "ok" || !r.data) {
     await prisma.channelReport.create({
@@ -51,12 +57,34 @@ async function storeReport(ctx: ChannelCtx, r: FetchedReport, trigger: SyncTrigg
   });
   try {
     if (isAdReport(r.type)) {
-      const res = await ingestAdReport(ctx, r.type, JSON.parse(file.toString("utf8")));
+      const res = await ingestAdReport(adsPlatformId ? { ...ctx, platformId: adsPlatformId } : ctx, r.type, JSON.parse(file.toString("utf8")));
       await prisma.channelReport.update({
         where: { id: report.id },
         data: { rowsTotal: res.rows, rowsImported: res.rows, periodFrom: res.from ? new Date(res.from) : null, periodTo: res.to ? new Date(res.to) : null },
       });
       return { ok: true, changed: true, orders: res.rows, label };
+    }
+    if (r.type === "sales_insights") {
+      const res = await ingestSalesInsights(ctx, JSON.parse(file.toString("utf8")));
+      await prisma.channelReport.update({
+        where: { id: report.id },
+        data: { rowsTotal: res.rows, rowsImported: res.rows, periodFrom: new Date(res.from), periodTo: new Date(res.to) },
+      });
+      return { ok: true, changed: true, orders: res.rows, label };
+    }
+    if (r.type === "instamart_sales") {
+      // Instamart Brand Portal Sales Summary (.xlsx): same adapter as a manual Instamart sales upload.
+      const rows = await parseTabular(file);
+      const parsed = getAdapter("instamart").parse(rows);
+      const res = parsed.rows.length || parsed.errors.length
+        ? await ingestSales({ orgId: ctx.orgId, brandId: ctx.brandId, platformSlug: "instamart", source: "EXCEL", fileName: r.fileName }, parsed)
+        : { rowsTotal: 0, rowsOk: 0 }; // the portal sends an empty sheet for days without sales
+      const [from, to] = (r.range ?? "").split("..");
+      await prisma.channelReport.update({
+        where: { id: report.id },
+        data: { rowsTotal: res.rowsTotal, rowsImported: res.rowsOk, periodFrom: from ? new Date(from) : null, periodTo: to ? new Date(to) : null },
+      });
+      return { ok: true, changed: true, orders: res.rowsOk, label };
     }
     if (r.type === "listing_seo" || r.type === "search_seo") {
       const payload = JSON.parse(file.toString("utf8"));
@@ -105,16 +133,16 @@ async function storeReport(ctx: ChannelCtx, r: FetchedReport, trigger: SyncTrigg
 }
 
 /** Stores and imports fetched reports (catalog first), then refreshes dashboard rollups. */
-export async function importReports(ctx: ChannelCtx, reports: FetchedReport[], trigger: SyncTrigger, searchFacilityId: number | null = null) {
+export async function importReports(ctx: ChannelCtx, reports: FetchedReport[], trigger: SyncTrigger, searchFacilityId: number | null = null, adsPlatformId: number | null = null) {
   // Seller: catalog → inventory → sales. Ads: account (city names) → campaigns → daily → keywords.
   // SEO after sales/catalog: search SEO reads the listing snapshot (city coverage) at query time.
   const SEO_RANK: Partial<Record<FetchedReport["type"], number>> = { product_listing: 0, stock_on_hand: 1, listing_seo: 3, search_seo: 4 };
   const rank = (t: FetchedReport["type"]) => isAdReport(t) ? 10 + AD_REPORT_TYPES.indexOf(t) : SEO_RANK[t] ?? 2;
   const ordered = [...reports].sort((a, b) => rank(a.type) - rank(b.type));
   const results = [];
-  for (const r of ordered) results.push(await storeReport(ctx, r, trigger, searchFacilityId));
+  for (const r of ordered) results.push(await storeReport(ctx, r, trigger, searchFacilityId, adsPlatformId));
   // Ad data has no sales rollup; only seller reports change AnalyticsDaily.
-  if (results.some((result, index) => result.changed && ["sales_summary", "product_listing", "stock_on_hand"].includes(ordered[index].type))) await aggregateBrand(ctx.orgId, ctx.brandId);
+  if (results.some((result, index) => result.changed && ["sales_summary", "instamart_sales", "product_listing", "stock_on_hand"].includes(ordered[index].type))) await aggregateBrand(ctx.orgId, ctx.brandId);
   return results;
 }
 
@@ -166,7 +194,12 @@ export async function runBrowserSync(connectionId: bigint, trigger: SyncTrigger,
     }
 
     // Catalog first so products carry full details before order lines reference them.
-    const results = await importReports({ orgId: c.orgId, brandId: c.brandId, platformId: c.platformId }, out.reports, trigger, opts.search?.facilityId ?? null);
+    // Instamart: one portal login brings sales (instamart) and Instamart Ads (instamart-ads) data.
+    const adsPlatformId = c.platform.slug === "instamart"
+      ? (await prisma.platform.findUnique({ where: { slug: "instamart-ads" }, select: { id: true } }))?.id
+      : null;
+    if (adsPlatformId === undefined) throw new Error("instamart-ads platform is not set up (run migrations)");
+    const results = await importReports({ orgId: c.orgId, brandId: c.brandId, platformId: c.platformId }, out.reports, trigger, opts.search?.facilityId ?? null, adsPlatformId);
 
     const failed = results.filter((r) => !r.ok).map((r) => r.label);
     const orders = results.reduce((n, r) => n + r.orders, 0);

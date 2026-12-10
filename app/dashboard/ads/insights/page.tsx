@@ -5,6 +5,7 @@ import { AdsShell, Kpi, inr, type AdsCtx } from "@/components/ads/AdsShell";
 import { Card } from "@/components/Card";
 import { apiGet, ApiError } from "@/lib/client/api";
 import { fmtINR, fmtDay } from "@/lib/format";
+import { InstamartInsights } from "@/components/ads/InstamartInsights";
 
 interface FestiveKeyword { keyword: string; growth_multiple: number; growth_multiple_label?: string }
 interface Insights {
@@ -58,5 +59,5 @@ function InsightsView({ brandId, version }: AdsCtx) {
 }
 
 export default function AdsInsightsPage() {
-  return <AdsShell dated={false} title="Account & insights" subtitle="Wallet, ad credit, festive demand and brand collections from Blinkit Ads.">{(ctx) => <InsightsView {...ctx} />}</AdsShell>;
+  return <AdsShell dated={false} allowEmpty title="Account & insights" subtitle="Blinkit Ads: wallet, ad credit, festive demand, collections. Instamart Ads: share of voice, market share, CTR, CVR and ad breakdowns.">{(ctx) => ctx.platform === "instamart-ads" ? <InstamartInsights {...ctx} /> : <InsightsView {...ctx} />}</AdsShell>;
 }

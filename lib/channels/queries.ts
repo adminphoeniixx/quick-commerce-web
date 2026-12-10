@@ -1,7 +1,7 @@
 // Read models for the seller-data pages (sales analysis, orders, products, reports).
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { BadRequest } from "@/lib/http";
+import { BadRequest, NoBrand } from "@/lib/http";
 import { requireSession } from "@/lib/auth/session";
 import { requirePermission, resolveOrgId } from "@/lib/rbac/authorize";
 import type { Permission } from "@/lib/rbac/permissions";
@@ -19,7 +19,7 @@ export async function sellerScope(req: Request, permission: Permission): Promise
   const brand = brandRaw && /^\d+$/.test(brandRaw)
     ? await prisma.brand.findFirst({ where: { id: BigInt(brandRaw), orgId }, select: { id: true } })
     : await prisma.brand.findFirst({ where: { orgId }, orderBy: { id: "asc" }, select: { id: true } });
-  if (!brand) throw BadRequest("Brand not found");
+  if (!brand) throw brandRaw ? BadRequest("Brand not found") : NoBrand();
   const platform = await prisma.platform.findUnique({ where: { slug: url.searchParams.get("platform") || "blinkit" }, select: { id: true } });
   if (!platform) throw BadRequest("Unknown platform");
   return { orgId, brandId: brand.id, platformId: platform.id, url };

@@ -3,7 +3,7 @@
 // total Blinkit seller sales (delivered order lines) for the same brand and period.
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { BadRequest, NotFound } from "@/lib/http";
+import { BadRequest, NoBrand, NotFound } from "@/lib/http";
 import { requireSession } from "@/lib/auth/session";
 import { requirePermission, resolveOrgId } from "@/lib/rbac/authorize";
 import { NOT_SOLD_STATUS } from "@/lib/channels/ingest";
@@ -42,7 +42,7 @@ export async function adsScope(req: Request): Promise<AdsScope> {
   const brand = brandRaw && /^\d+$/.test(brandRaw)
     ? await prisma.brand.findFirst({ where: { id: BigInt(brandRaw), orgId }, select: { id: true } })
     : await prisma.brand.findFirst({ where: { orgId }, orderBy: { id: "asc" }, select: { id: true } });
-  if (!brand) throw BadRequest("Brand not found");
+  if (!brand) throw brandRaw ? BadRequest("Brand not found") : NoBrand();
   const ids = await platformIds(platformParam);
   return { orgId, brandId: brand.id, platformId: ids.ads, sellerPlatformId: ids.seller, url, platform: platformParam };
 }

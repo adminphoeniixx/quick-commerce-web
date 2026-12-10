@@ -29,8 +29,9 @@ const TABS = [
   { href: "/dashboard/ads/insights", label: "Account & insights" },
   { href: "/dashboard/ads/growth", label: "Growth plan" },
 ];
-// Instamart Ads is imported read-only by the local agent (instamart_sync): campaign data only.
-const INSTAMART_TABS = new Set(["/dashboard/ads", "/dashboard/ads/campaigns"]);
+// Instamart Ads is imported read-only by the local agent (instamart_sync): campaigns, search
+// queries (Keywords) and the breakdown / Sales Dashboard view (Account & insights).
+const INSTAMART_TABS = new Set(["/dashboard/ads", "/dashboard/ads/campaigns", "/dashboard/ads/keywords", "/dashboard/ads/insights"]);
 const PLATFORM_LABEL: Record<AdsPlatform, string> = { "blinkit-ads": "Blinkit Ads · brands.blinkit.com", "instamart-ads": "Instamart Ads · partner.instamart.in" };
 export const inr = (n: number | null | undefined) => (n == null ? "—" : "₹" + Math.round(n).toLocaleString("en-IN"));
 
@@ -138,7 +139,7 @@ export function AdsShell({ title, subtitle, children, dated = true, allowEmpty =
       </nav>
       {dated && dates && available && meta?.from && <div className="mt-4"><DateRangeFilter value={dates} available={available} onChange={setDates} allowCompare={false} /></div>}
       <div className="mt-5">
-        {blocked ? <Empty text="This page is for Blinkit Ads only. Instamart Ads has Overview and Campaigns." />
+        {blocked ? <Empty text="This page is for Blinkit Ads only. Instamart Ads has Overview, Campaigns, Keywords and Account & insights." />
           : !brandId || !meta || !dates ? <p className="py-10 text-center text-sm" style={{ color: "var(--muted)" }}>Loading…</p>
           : !allowEmpty && !meta.from && !meta.account ? <Empty text={instamart ? "No Instamart Ads data yet. Log in to partner.instamart.in in the agent Chrome and run instamart_sync." : "No Blinkit Ads data yet. Connect Blinkit Ads under Connections (log in with the sign-in link Blinkit emails you), then press Sync now."} />
           : children({ brandId, meta, version, dates, query, platform })}

@@ -373,4 +373,123 @@ class BlinkitAds(Platform):
         return [(kind, None, label, wrap(kind, fn)) for kind, label, fn in ads.plan(api, body.mode)]
 
 
-PLATFORMS: dict[str, Platform] = {"blinkit": Blinkit(), "blinkit-ads": BlinkitAds()}
+class Instamart(Platform):
+    """partner.instamart.in (Instamart Brand Portal): sales, Instamart Ads and Sales Dashboard metrics.
+    The user logs in with email + OTP in the live window; the sync uses the portal's own reports (instamart.py)."""
+
+    def __init__(self) -> None:
+        # partner.swiggy.com links redirect to partner.instamart.in; report files come from S3 via
+        # context.request (not a navigation), so the navigation guard does not need to allow them.
+        super().__init__("instamart", "https://partner.instamart.in/instamart/advertisement", ("instamart.in", "swiggy.com"))
+
+    async def logged_in(self, page: Page) -> bool:
+        u = urlparse(page.url)
+        if not (u.hostname or "").endswith("instamart.in") or "/login" in u.path or not u.path.startswith("/instamart"):
+            return False
+        text = (await page.evaluate("() => (document.body?.innerText || '').slice(0, 3000)") or "").lower()
+        return "enter otp" not in text and "send otp" not in text
+
+    async def plan_sync(self, page: Page, body):
+        """Same reports as the agent's instamart_sync. Every report is requested on the first step
+        (the portal builds them in parallel), then each step waits for and downloads its own."""
+        import time
+        from datetime import timedelta
+        import instamart as im
+
+        await page.goto(im.ADS_HOME, wait_until="domcontentloaded", timeout=60000)
+        await page.wait_for_timeout(4000)  # a logged-out portal redirects to its login page after load
+        await ensure_session(page, self)
+        portal = im.Portal(page)
+        end = im.ist_today() - timedelta(days=1)  # the portal refreshes yesterday's data in the morning
+        full = body.mode == "full"
+        stamp = time.strftime("%Y%m%d%H%M%S")
+
+        sales: list = []
+        if body.sales:
+            start = end - timedelta(days=364 if full else im.SALES_MAX_DAYS - 1)
+            sales = im.windows(start, end, im.SALES_MAX_DAYS)
+        ads: dict = {f"qcp_summary_{stamp}": ("REPORT_TYPE_SUMMARY", end - timedelta(days=im.ADS_SUMMARY_MAX_DAYS - 1), end)}
+        for i, (a, b) in enumerate(im.windows(end - timedelta(days=364 if full else 13), end, im.ADS_DAILY_MAX_DAYS)):
+            ads[f"qcp_daily{i}_{stamp}"] = ("REPORT_TYPE_CAMPAIGN_X_DATE", a, b)
+        for j, (a, b) in enumerate([(end - timedelta(days=29), end)] + ([(end - timedelta(days=89), end)] if full else [])):
+            for rtype in im.BREAKDOWNS:
+                ads[f"qcp_{rtype.rsplit('_', 1)[-1].lower()}{j}_{stamp}"] = (rtype, a, b)
+        queries = {}
+        for i, (a, b) in enumerate(im.windows(end - timedelta(days=89 if full else 13), end, im.ADS_QUERY_MAX_DAYS)):
+            queries[f"qcp_query{i}_{stamp}"] = (im.SEARCH_QUERY_REPORT, a, b)
+
+        requested: dict = {}
+
+        async def request_all() -> list:
+            async def run() -> list:
+                keys = []
+                for a, b in sales:
+                    keys.append(await portal.request_sales(a, b))
+                    await page.wait_for_timeout(2000)
+                for name, (rtype, a, b) in {**ads, **queries}.items():
+                    await portal.request_ads(rtype, a, b, name)
+                    await page.wait_for_timeout(2000)
+                return keys
+            if "task" not in requested:
+                requested["task"] = asyncio.ensure_future(run())
+            return await requested["task"]
+
+        async def ad_file(name: str) -> bytes:
+            try:
+                return await portal.download((await portal.wait_ads([name]))[name])
+            except im.InstamartError:
+                # The signed link can go stale while other reports build: fetch a fresh one once.
+                return await portal.download((await portal.wait_ads([name]))[name])
+
+        def step(fn):
+            async def run() -> tuple[str, bytes]:
+                try:
+                    return await fn()
+                except im.InstamartError as e:
+                    raise SyncError(e.code, str(e))
+            return run
+
+        def as_json(kind: str, payload: dict) -> tuple[str, bytes]:
+            return f"{kind}.json", json.dumps(payload, ensure_ascii=False).encode()
+
+        def sales_step(i: int, a, b):
+            async def run():
+                key = (await request_all())[i]
+                return f"instamart_sales_{a}_{b}.xlsx", await portal.download((await portal.wait_sales([key]))[key])
+            return run
+
+        def ads_step(name: str, rtype: str, a, b):
+            async def run():
+                await request_all()
+                rows = im.csv_rows(await ad_file(name))
+                if rtype == "REPORT_TYPE_SUMMARY":
+                    return as_json("ads_campaigns", im.campaigns_payload(rows, a, b))
+                if rtype == "REPORT_TYPE_CAMPAIGN_X_DATE":
+                    return as_json("ads_daily", im.daily_payload(rows, a, b))
+                return as_json("ads_breakdown", im.breakdown_payload(rows, im.BREAKDOWNS[rtype][0], a, b))
+            return run
+
+        async def queries_step():
+            # One ads_keywords payload for the whole span: its import replaces every day it covers.
+            await request_all()
+            rows = [r for name in queries for r in im.csv_rows(await ad_file(name))]
+            spans = list(queries.values())
+            return as_json("ads_keywords", im.search_queries_payload(rows, min(a for _, a, _ in spans), max(b for _, _, b in spans)))
+
+        i_from = end - timedelta(days=89 if full else 29)
+
+        async def insights_step():
+            replies = await portal.sales_insights(im.insight_queries(i_from, end))
+            return as_json("sales_insights", im.insights_payload(replies, i_from, end))
+
+        kind = lambda rtype: {"REPORT_TYPE_SUMMARY": "ads_campaigns", "REPORT_TYPE_CAMPAIGN_X_DATE": "ads_daily"}.get(rtype, "ads_breakdown")
+        dim = lambda rtype: f"{im.BREAKDOWNS[rtype][0]} " if rtype in im.BREAKDOWNS else ""
+        plan = [("instamart_sales", f"{a}..{b}", f"Sales {a} to {b}", step(sales_step(i, a, b))) for i, (a, b) in enumerate(sales)]
+        plan += [(kind(rtype), f"{dim(rtype)}{a}..{b}", f"Ads {dim(rtype) or kind(rtype).removeprefix('ads_') + ' '}{a} to {b}", step(ads_step(name, rtype, a, b)))
+                 for name, (rtype, a, b) in ads.items()]
+        plan.append(("ads_keywords", None, "Ads search queries", step(queries_step)))
+        plan.append(("sales_insights", f"{i_from}..{end}", "Sales dashboard (SOV, market share, CTR, CVR)", step(insights_step)))
+        return plan
+
+
+PLATFORMS: dict[str, Platform] = {"blinkit": Blinkit(), "blinkit-ads": BlinkitAds(), "instamart": Instamart()}

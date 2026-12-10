@@ -13,7 +13,9 @@ export const Forbidden = (m = "You do not have permission to do this") => new Ap
 export const NotFound = (m = "Not found") => new ApiError(404, "not_found", m);
 export const BadRequest = (m = "Invalid request", d?: unknown) => new ApiError(400, "bad_request", m, d);
 export const Conflict = (m = "Conflict") => new ApiError(409, "conflict", m);
-export const TooMany = (m = "Too many requests") => new ApiError(429, "rate_limited", m);
+/** The organization has no brand yet, so there is no seller or ads data to show. */
+export const NoBrand = () => new ApiError(409, "no_brand", "No brand yet. Create one on the Connections page to see data here.");
+export const TooMany =(m = "Too many requests") => new ApiError(429, "rate_limited", m);
 
 // Recursively convert BigInt → string so responses serialize cleanly.
 function normalize(value: unknown): unknown {

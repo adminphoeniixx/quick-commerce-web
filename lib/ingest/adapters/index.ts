@@ -21,6 +21,10 @@ interface ColumnMap {
   productName?: string[];
   mrp?: string[];
   category?: string[];
+  // Store-level exports: one row per dark store; kept per store as well as merged per product-day.
+  storeId?: string[];
+  storeArea?: string[];
+  storeCity?: string[];
 }
 
 const CANCELLED_STATUS = /cancel|return|rto|refund|fail|undeliver/i;
@@ -56,6 +60,9 @@ function buildAdapter(platform: PlatformSlug, cols: ColumnMap): SalesAdapter {
           productName: cols.productName ? pick(r, cols.productName)?.trim() || undefined : undefined,
           mrp: cols.mrp ? toNumber(pick(r, cols.mrp)) ?? undefined : undefined,
           category: cols.category ? pick(r, cols.category)?.trim() || undefined : undefined,
+          storeId: cols.storeId ? pick(r, cols.storeId)?.trim() || undefined : undefined,
+          storeArea: cols.storeArea ? pick(r, cols.storeArea)?.trim() || undefined : undefined,
+          storeCity: cols.storeCity ? pick(r, cols.storeCity)?.trim() || undefined : undefined,
         });
       });
       return { rows, errors };
@@ -88,7 +95,8 @@ export const ADAPTERS: Record<PlatformSlug, SalesAdapter> = {
   }),
   // Also covers the Brand Portal "Sales Summary" report (partner.instamart.in → Sales → Reports):
   // BRAND, ORDERED_DATE, CITY, AREA_NAME, STORE_ID, L1..L3_CATEGORY, PRODUCT_NAME, ITEM_CODE, BASE_MRP,
-  // UNITS_SOLD, GMV (GMV is at MRP). One row per day × dark store × product; rows merge per product-day.
+  // UNITS_SOLD, GMV (GMV is at MRP). One row per day × dark store × product; rows merge per product-day
+  // into DailyMetric and are also kept per store in StoreSalesDaily.
   instamart: buildAdapter("instamart", {
     skuCode: ["Item Code", "ITEM_CODE", "item_code", "sku"],
     date: ["Day", "Date", "ORDERED_DATE", "date"],
@@ -99,6 +107,9 @@ export const ADAPTERS: Record<PlatformSlug, SalesAdapter> = {
     productName: ["PRODUCT_NAME", "Product Name"],
     mrp: ["BASE_MRP", "MRP"],
     category: ["L3_CATEGORY", "L2_CATEGORY", "Category"],
+    storeId: ["STORE_ID"],
+    storeArea: ["AREA_NAME"],
+    storeCity: ["CITY"],
   }),
   bigbasket: buildAdapter("bigbasket", {
     skuCode: ["SKUID", "sku_id", "sku"],

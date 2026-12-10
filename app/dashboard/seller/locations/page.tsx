@@ -4,6 +4,7 @@ import { Download, Loader2, RefreshCw, X } from "lucide-react";
 import { SellerShell, Empty, field, fieldStyle, type SellerMeta } from "@/components/seller/SellerShell";
 import { apiGet, apiPost, ApiError } from "@/lib/client/api";
 import { ActionPlan } from "@/components/seller/ActionPlan";
+import { StoreSales } from "@/components/seller/StoreSales";
 
 interface Issues { lowAvailability: number; inactive: number; belowSales: number }
 interface City { cityId: number; name: string; active: number; trial: number; inactive: number; eligible: number; darkstores: number; activeChange: number | null }
@@ -390,22 +391,24 @@ function LocationsView({ brandId, platform, meta, version }: { brandId: string; 
 }
 
 function LocationsTabs(ctx: { brandId: string; platform: string; meta: SellerMeta; version: number }) {
-  const [view, setView] = useState<"stores" | "plan">("stores");
+  const [view, setView] = useState<"stores" | "plan" | "sales">("stores");
+  // Instamart has no Location analytics feed; its dark stores come from the store-level sales report.
+  if (ctx.platform === "instamart") return <StoreSales brandId={ctx.brandId} platform={ctx.platform} version={ctx.version} />;
   return (
     <div className="space-y-4">
       <div className="flex gap-1 border-b" style={{ borderColor: "var(--border)" }}>
-        {([["stores", "Dark stores"], ["plan", "Action plan"]] as const).map(([k, l]) => (
+        {([["stores", "Dark stores"], ["sales", "Store sales"], ["plan", "Action plan"]] as const).map(([k, l]) => (
           <button key={k} onClick={() => setView(k)} className="-mb-px border-b-2 px-3 py-2 text-[13px] font-semibold" style={{ borderColor: view === k ? "var(--accent)" : "transparent", color: view === k ? undefined : "var(--muted)" }}>{l}</button>
         ))}
       </div>
-      {view === "stores" ? <LocationsView {...ctx} /> : <ActionPlan brandId={ctx.brandId} platform={ctx.platform} />}
+      {view === "stores" ? <LocationsView {...ctx} /> : view === "sales" ? <StoreSales brandId={ctx.brandId} platform={ctx.platform} version={ctx.version} /> : <ActionPlan brandId={ctx.brandId} platform={ctx.platform} />}
     </div>
   );
 }
 
 export default function SellerLocationsPage() {
   return (
-    <SellerShell title="Locations" subtitle="Every city and dark store you sell in on Blinkit: which products are live, inactive or ready to launch, and how each one tracks its expansion targets.">
+    <SellerShell title="Locations" subtitle="Every city and dark store you sell in: on Blinkit which products are live, inactive or ready to launch; on Instamart the sales of each dark store.">
       {(ctx) => <LocationsTabs {...ctx} />}
     </SellerShell>
   );

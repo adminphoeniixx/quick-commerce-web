@@ -42,3 +42,74 @@ def test_windows_and_ist_bounds():
 
 def test_not_a_report():
     assert im.csv_rows(b"<html>error</html>") == []
+
+
+PLACEMENT = b"""Selected Filters,""
+"",""
+CAMPAIGN_ID,CAMPAIGN_NAME,AD_PROPERTY,KEYWORD,MATCH_TYPE,eCPM,eCPC,TOTAL_IMPRESSIONS,TOTAL_BUDGET_BURNT,TOTAL_CLICKS,TOTAL_A2C,TOTAL_GMV,TOTAL_CONVERSIONS,TOTAL_ROI,AD_RANK
+c1,FF frozen!!,Guaranteed Top Slot Ads,frozen fun,KEYWORD_MATCH_TYPE_EXACT,0.5,NA,55,27.5,10,5,0.0,0,0.0,1.0
+c2,FF Insta,Re-Order,NA,,0.2,NA,8,1.6,0,0,190.0,1,0.12,NA
+"""
+PRODUCT = b"""CAMPAIGN_ID,PRODUCT_ID,PRODUCT_NAME,TOTAL_IMPRESSIONS,TOTAL_BUDGET_BURNT,TOTAL_CLICKS,TOTAL_A2C,TOTAL_GMV,TOTAL_CONVERSIONS,TOTAL_ROI,eCPM,eCPC,AD_RANK
+c1,3G5OGUNK3T,frozen fun mango sorbet,3,1.5,0,0,0.0,0,0.0,0.5,NA,1.0
+"""
+CITY = b"""CAMPAIGN_ID,CITY,TOTAL_IMPRESSIONS,TOTAL_BUDGET_BURNT,TOTAL_CLICKS,TOTAL_A2C,TOTAL_GMV,TOTAL_CONVERSIONS
+c1,Delhi,44,22.0,8,4,0.0,0
+c1,,1,1,0,0,0,0
+"""
+QUERIES = b"""Selected Filters,""
+METRICS_DATE,CAMPAIGN_ID,KEYWORD,MATCH_TYPE,SEARCH_QUERY,PRODUCT_NAME,TOTAL_IMPRESSIONS,TOTAL_BUDGET_BURNT,TOTAL_CLICKS,TOTAL_A2C,TOTAL_GMV,TOTAL_CONVERSIONS,TOTAL_DIRECT_GMV_7_DAYS,AD_RANK
+2026-06-30,c1,frozen fun,KEYWORD_MATCH_TYPE_EXACT,frozen fun,cookie dough cup,2,1.0,1,1,300.0,2,200.0,1.0
+2026-06-30,c1,frozen fun,KEYWORD_MATCH_TYPE_EXACT,frozen fun,belgian cup,1,0.5,0,0,0.0,0,0.0,NA
+2026-06-29,c1,frozen fun,KEYWORD_MATCH_TYPE_EXACT,frizen,belgian cup,1,0.5,0,0,0.0,0,0.0,1.0
+"""
+
+
+def test_placement_breakdown():
+    p = im.breakdown_payload(im.csv_rows(PLACEMENT), "keyword", date(2026, 6, 1), date(2026, 6, 30))
+    assert (p["from"], p["to"], p["dimensions"]) == ("2026-06-01", "2026-06-30", ["keyword"])
+    a, b = p["rows"]
+    assert (a["dimKey"], a["label"], a["matchType"], a["adProperty"]) == ("Guaranteed Top Slot Ads|frozen fun|EXACT", "frozen fun", "EXACT", "Guaranteed Top Slot Ads")
+    assert (a["impressions"], a["spend"], a["clicks"], a["atc"], a["ecpm"], a["ecpc"], a["adRank"]) == (55.0, 27.5, 10.0, 5.0, 0.5, None, 1.0)
+    # A placement without a keyword is labelled by the placement.
+    assert (b["label"], b["matchType"], b["sales"], b["roi"], b["adRank"]) == ("Re-Order", None, 190.0, 0.12, None)
+
+
+def test_product_and_city_breakdown():
+    p = im.breakdown_payload(im.csv_rows(PRODUCT), "product", date(2026, 6, 1), date(2026, 6, 30))
+    assert [(r["dimKey"], r["label"]) for r in p["rows"]] == [("3G5OGUNK3T", "frozen fun mango sorbet")]
+    c = im.breakdown_payload(im.csv_rows(CITY), "city", date(2026, 6, 1), date(2026, 6, 30))
+    assert [(r["dimKey"], r["impressions"]) for r in c["rows"]] == [("Delhi", 44.0)]  # rows without a city are skipped
+
+
+def test_search_queries_payload():
+    p = im.search_queries_payload(im.csv_rows(QUERIES), date(2026, 6, 29), date(2026, 6, 30))
+    assert [(d["date"], len(d["reporting"]["search_query"])) for d in p["days"]] == [("2026-06-29", 1), ("2026-06-30", 2)]
+    q = p["days"][1]["reporting"]["search_query"][0]
+    assert (q["search_query"], q["match_type"], q["id"]) == ("frozen fun", "EXACT", "frozen fun|frozen fun|cookie dough cup")
+    assert (q["direct_sales"], q["indirect_sales"], q["direct_atc"], q["direct_quantities_sold"], q["most_viewed_position"]) == (200.0, 100.0, 1.0, 2.0, 1.0)
+
+
+def _metric_row(dim, value, meta, sales, ctr, sov, ctr_bench=None):
+    m = lambda n, v, b=None: {"name": f"SALES_METRICS_METRIC_TYPE_{n}", "currentValue": v, "benchmark": {"benchmarkValue": b} if b else None}
+    return {"dimensions": [{"name": dim, "value": value, "metadata": meta}] if dim else [],
+            "metricValues": [m("SALES", sales), m("UNITS_SOLD", 3), m("ORDERS", 2), m("CUSTOMERS", 2), m("CTR", ctr, ctr_bench), m("SOV", sov)]}
+
+
+def test_insight_queries_and_payload():
+    qs = im.insight_queries(date(2026, 11, 7), date(2026, 12, 6))
+    assert qs[0] == {"key": "day:2026-11-07", "dimension": "day", "from": "2026-11-07", "to": "2026-12-06"}
+    assert sum(q["dimension"] == "city" for q in qs) == 5 and sum(q["dimension"] == "product" for q in qs) == 5
+    replies = [
+        {"key": "day:x", "dimension": "day", "from": "2026-11-07", "to": "2026-12-06",
+         "rows": [_metric_row("SALES_METRICS_DIMENSION_TYPE_DAY", "2026-11-30", {}, 570, 0.59, 0.0008, 1.13)]},
+        {"key": "city:x", "dimension": "city", "from": "2026-11-07", "to": "2026-11-13",
+         "rows": [_metric_row("SALES_METRICS_DIMENSION_TYPE_CITY_ID", "4", {"city_name": "delhi"}, 100, 0.4, None)]},
+        {"key": "product:x", "dimension": "product", "from": "2026-11-07", "to": "2026-11-13",
+         "rows": [_metric_row("SALES_METRICS_DIMENSION_TYPE_PRODUCT_ID", "GE6KOUGP4W", {"product_name": "FF Cheesecake Cup", "uom": "100 ml", "mrp": "190.00"}, 190, 0.44, 0.01)]},
+    ]
+    p = im.insights_payload(replies, date(2026, 11, 7), date(2026, 12, 6))
+    t, c, pr = p["rows"]
+    assert (t["fromDate"], t["toDate"], t["dimension"], t["dimKey"], t["sales"], t["ctr"], t["ctrBenchmark"], t["sov"]) == ("2026-11-30", "2026-11-30", "total", "all", 570.0, 0.59, 1.13, 0.0008)
+    assert (c["dimKey"], c["label"], c["fromDate"], c["toDate"], c["sov"], c["cvr"]) == ("4", "Delhi", "2026-11-07", "2026-11-13", None, None)
+    assert (pr["dimKey"], pr["label"], pr["uom"], pr["mrp"], pr["units"]) == ("GE6KOUGP4W", "FF Cheesecake Cup", "100 ml", 190.0, 3.0)

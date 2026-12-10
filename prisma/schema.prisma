@@ -196,6 +196,8 @@ model Organization {
   adCampaigns                     AdCampaign[]
   adCampaignDaily                 AdCampaignDaily[]
   adKeywordDaily                  AdKeywordDaily[]
+  adBreakdownPeriod               AdBreakdownPeriod[]
+  salesInsightPeriod              SalesInsightPeriod[]
   listingSeo                      ListingSeoSnapshot[]
   searchListings                  SearchListingObservation[]
   adBidChanges                    AdBidChange[]
@@ -313,6 +315,8 @@ model Platform {
   adCampaigns         AdCampaign[]
   adCampaignDaily     AdCampaignDaily[]
   adKeywordDaily      AdKeywordDaily[]
+  adBreakdownPeriod   AdBreakdownPeriod[]
+  salesInsightPeriod  SalesInsightPeriod[]
   listingSeo          ListingSeoSnapshot[]
   searchListings      SearchListingObservation[]
   adBidChanges        AdBidChange[]
@@ -343,6 +347,8 @@ model Brand {
   adCampaigns         AdCampaign[]
   adCampaignDaily     AdCampaignDaily[]
   adKeywordDaily      AdKeywordDaily[]
+  adBreakdownPeriod   AdBreakdownPeriod[]
+  salesInsightPeriod  SalesInsightPeriod[]
   listingSeo          ListingSeoSnapshot[]
   searchListings      SearchListingObservation[]
   adBidChanges        AdBidChange[]
@@ -408,11 +414,12 @@ model PlatformListing {
   status            ListingStatus @default(ACTIVE)
   firstSeenAt       DateTime      @default(now())
 
-  sku      Sku                    @relation(fields: [skuId], references: [id], onDelete: Cascade)
-  platform Platform               @relation(fields: [platformId], references: [id])
-  metrics  DailyMetric[]
-  avail    AvailabilitySnapshot[]
-  pricing  PricingSnapshot[]
+  sku        Sku                    @relation(fields: [skuId], references: [id], onDelete: Cascade)
+  platform   Platform               @relation(fields: [platformId], references: [id])
+  metrics    DailyMetric[]
+  storeSales StoreSalesDaily[]
+  avail      AvailabilitySnapshot[]
+  pricing    PricingSnapshot[]
 
   @@unique([skuId, platformId])
   @@index([platformId])
@@ -432,6 +439,24 @@ model DailyMetric {
 
   @@id([listingId, metricDate])
   @@index([metricDate])
+}
+
+// grain: listing × dark store × date (store-level sales exports, e.g. Instamart Sales Summary).
+// DailyMetric keeps the product-day total; this keeps the per-store split.
+model StoreSalesDaily {
+  listingId  BigInt
+  storeId    String
+  metricDate DateTime @db.Date
+  areaName   String?
+  city       String?
+  gmv        Decimal  @default(0) @db.Decimal(14, 2)
+  unitsSold  Int      @default(0)
+
+  listing PlatformListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+
+  @@id([listingId, storeId, metricDate])
+  @@index([metricDate])
+  @@index([storeId])
 }
 
 // grain: listing × city × date
@@ -1450,6 +1475,76 @@ model AdKeywordDaily {
 
   @@unique([brandId, platformId, campaignId, date, dimension, dimKey])
   @@index([brandId, platformId, date])
+}
+
+// ── Instamart Ads breakdowns (partner.instamart.in reports) ─────────────────────────────
+// Placement (keyword + match type), Product and City x Campaign reports have no date column:
+// each row is the total over [fromDate, toDate]. A re-sync of the same period replaces it.
+model AdBreakdownPeriod {
+  id          BigInt   @id @default(autoincrement())
+  orgId       BigInt
+  brandId     BigInt
+  platformId  Int
+  campaignId  String
+  fromDate    DateTime @db.Date
+  toDate      DateTime @db.Date
+  dimension   String // keyword | product | city
+  dimKey      String
+  label       String
+  matchType   String?
+  adProperty  String?
+  impressions Int      @default(0)
+  clicks      Int      @default(0)
+  spend       Decimal  @default(0) @db.Decimal(14, 2)
+  atc         Int      @default(0)
+  sales       Decimal  @default(0) @db.Decimal(14, 2)
+  conversions Int      @default(0)
+  roi         Float?
+  ecpm        Float?
+  ecpc        Float?
+  adRank      Float?
+  updatedAt   DateTime @updatedAt
+
+  org      Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  brand    Brand        @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  platform Platform     @relation(fields: [platformId], references: [id])
+
+  @@unique([brandId, platformId, campaignId, fromDate, toDate, dimension, dimKey])
+  @@index([brandId, platformId, toDate])
+}
+
+// ── Instamart Sales Dashboard (partner.instamart.in/instamart/sales-insights) ───────────
+// Metrics as the portal reports them. The portal cannot split by day and product (or city) at
+// once, so: dimension "total" has one row per day (fromDate = toDate); "city" and "product"
+// rows are totals over 7-day windows. sov, marketShare, ctr, cvr and benchmarks are percents.
+model SalesInsightPeriod {
+  id           BigInt   @id @default(autoincrement())
+  orgId        BigInt
+  brandId      BigInt
+  platformId   Int
+  fromDate     DateTime @db.Date
+  toDate       DateTime @db.Date
+  dimension    String // total | city | product
+  dimKey       String
+  label        String
+  sales        Decimal  @default(0) @db.Decimal(14, 2)
+  units        Int      @default(0)
+  orders       Int      @default(0)
+  customers    Int      @default(0)
+  sov          Float?
+  marketShare  Float?
+  ctr          Float?
+  cvr          Float?
+  ctrBenchmark Float?
+  cvrBenchmark Float?
+  updatedAt    DateTime @updatedAt
+
+  org      Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  brand    Brand        @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  platform Platform     @relation(fields: [platformId], references: [id])
+
+  @@unique([brandId, platformId, fromDate, toDate, dimension, dimKey])
+  @@index([brandId, platformId, toDate])
 }
 
 // ── Blinkit Seller Hub listing / SEO (seller.blinkit.com) ────────────────────────────────

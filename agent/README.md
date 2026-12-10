@@ -67,6 +67,14 @@ Login works with an email sign-in link, not a password or OTP:
     windows (the portal's limit) → imported as Instamart sales.
   - **Ads**: campaign Summary (1 year) + Date × Campaign daily reports (90-day windows) → shown on the
     Ads pages when **Instamart Ads** is chosen at the top (Overview and Campaigns; read-only).
+  - **Breakdowns** (`breakdowns=True`): Placement (keyword + match type), Product and City x Campaign
+    reports. They have no date column, so each is stored as the total for its period (last 30 days;
+    `full` also last 90). Search Query x Campaign is daily (31-day windows; last 14 days, `full` 90).
+    → Ads **Keywords** (search queries) and **Account & insights** (breakdowns) with Instamart Ads chosen.
+  - **Insights** (`insights=True`): the Sales Dashboard's sales, units, orders, customers, **SOV, market
+    share, CTR, CVR** (with the portal's benchmarks). The portal cannot split a day by city or product:
+    brand totals are daily, city and product totals are per 7 days (last 30 days; `full` 90).
+    The agent reloads the dashboard and sets each of its own data requests to the next query.
   - `recent` = sales 31 days + ads 14 days; `full` = one year of both (about 17 reports, 10–20 min).
 - The portal signs its API calls in the browser, so the agent never calls the API itself: it presses
   **Generate Report** and only sets the date range (and ads report type) on that request.
@@ -80,7 +88,7 @@ Login works with an email sign-in link, not a password or OTP:
 | `blinkit_brands_request_login_link` | Enter your email on brands.blinkit.com and request the sign-in link |
 | `blinkit_brands_login_magic_link` | Open the sign-in URL from the email (it is never stored or returned) |
 | `blinkit_ads_sync` | Pull Blinkit Ads (wallet, campaigns, daily, keywords) into the QCP admin |
-| `instamart_sync` | Pull Instamart sales and Instamart Ads (campaigns, daily) from partner.instamart.in reports |
+| `instamart_sync` | Pull Instamart sales, Instamart Ads (campaigns, daily, keyword/product/city breakdowns, search queries) and Sales Dashboard SOV / market share / CTR / CVR from partner.instamart.in |
 | `browser_snapshot` | Return page text, interactive elements and block/captcha/login flags |
 | `browser_click` | Click an element |
 | `browser_fill` | Fill an input or choose a select option |

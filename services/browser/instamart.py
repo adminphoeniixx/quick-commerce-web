@@ -12,6 +12,10 @@ ads summary up to 1 year. Reports appear in the portal's "Available Reports" lis
   sales   Sales Summary .xlsx: day x dark store x product, UNITS_SOLD and GMV (at MRP)
           -> QCP file import (platform instamart, data type sales)
   ads     Summary + Date x Campaign CSVs -> ads_campaigns / ads_daily payloads (lib/ads/ingest.ts)
+  breakdowns  Placement (keyword), Product and City x Campaign CSVs (totals over a period, no date
+          column) -> ads_breakdown; Search Query x Campaign (daily) -> ads_keywords (search_query)
+  insights    Sales Dashboard metrics (sales, units, orders, customers, SOV, market share, CTR,
+          CVR): read from the replies to the dashboard's own requests -> sales_insights
 """
 import asyncio
 import csv
@@ -25,7 +29,24 @@ PORTAL = "https://partner.instamart.in"
 SALES_REPORTS = PORTAL + "/instamart/sales"
 ADS_HOME = PORTAL + "/instamart/advertisement"
 IST = timezone(timedelta(hours=5, minutes=30))
-SALES_MAX_DAYS, ADS_DAILY_MAX_DAYS, ADS_SUMMARY_MAX_DAYS = 31, 90, 365
+SALES_INSIGHTS = PORTAL + "/instamart/sales-insights"
+SALES_MAX_DAYS, ADS_DAILY_MAX_DAYS, ADS_SUMMARY_MAX_DAYS, ADS_QUERY_MAX_DAYS = 31, 90, 365, 31
+# Breakdown reports: report type -> (dimension in QCP, max days per report).
+BREAKDOWNS = {
+    "REPORT_TYPE_CAMPAIGN_X_PLACEMENT": ("keyword", ADS_DAILY_MAX_DAYS),
+    "REPORT_TYPE_CAMPAIGN_X_PRODUCT": ("product", ADS_DAILY_MAX_DAYS),
+    "REPORT_TYPE_CAMPAIGN_X_CITY": ("city", ADS_DAILY_MAX_DAYS),
+}
+SEARCH_QUERY_REPORT = "REPORT_TYPE_CAMPAIGN_X_SEARCH_QUERY"
+# Sales Dashboard: the portal accepts one dimension per query (no day x city / day x product)
+# and at most 100 rows per page.
+INSIGHT_DIMS = {"total": [], "day": ["SALES_METRICS_DIMENSION_TYPE_DAY"],
+                "city": ["SALES_METRICS_DIMENSION_TYPE_CITY_ID"], "product": ["SALES_METRICS_DIMENSION_TYPE_PRODUCT_ID"]}
+INSIGHT_METRICS = ["SALES_METRICS_METRIC_TYPE_SALES", "SALES_METRICS_METRIC_TYPE_UNITS_SOLD", "SALES_METRICS_METRIC_TYPE_ORDERS",
+                   "SALES_METRICS_METRIC_TYPE_CUSTOMERS", "SALES_METRICS_METRIC_TYPE_CTR", "SALES_METRICS_METRIC_TYPE_CVR",
+                   "SALES_METRICS_METRIC_TYPE_SOV", "SALES_METRICS_METRIC_TYPE_MARKET_SHARE"]
+INSIGHT_PAGE, INSIGHT_DAY_WINDOW, INSIGHT_WINDOW = 100, 100, 7
+INSIGHT_MAX_LOADS = 40
 POLL_S, REPORT_TIMEOUT_S = 20, 20 * 60
 # Report files are served from the portal's S3 bucket; nothing else is downloaded.
 REPORT_HOST_SUFFIX = ".amazonaws.com"
@@ -105,6 +126,29 @@ class Portal:
             self.log.append({"note": "portal tab was closed; opened a new one"})
         return self._page
 
+    async def _dismiss_popups(self) -> None:
+        """Close promo modals ("December booking is now live!" etc.) that block clicks on the portal."""
+        modal = self.page.locator('[data-floating-ui-portal-root="modal"]')
+        for _ in range(3):
+            if not await modal.count():
+                return
+            await self.page.keyboard.press("Escape")
+            await self.page.wait_for_timeout(400)
+            if not await modal.count():
+                return
+            close = modal.locator('button[aria-label*="lose" i], [class*="close" i]').first
+            try:
+                if await close.count():
+                    await close.click(timeout=2000)
+                    await self.page.wait_for_timeout(400)
+                    continue
+            except Exception:
+                pass
+            # No close control found: drop the overlay so the page underneath is clickable.
+            await modal.evaluate_all("els => els.forEach(e => e.remove())")
+            self.log.append({"note": "removed a portal popup that blocked clicks"})
+            return
+
     async def _open_ads_reports(self, lists: list):
         await self._fresh()
 
@@ -119,6 +163,7 @@ class Portal:
             await self.page.goto(ADS_HOME, wait_until="domcontentloaded", timeout=60000)
             await ensure_logged_in(self.page)
             await self.page.wait_for_timeout(3000)
+            await self._dismiss_popups()
             # The second "Reports" in the side menu is the ADS one (the first is SALES).
             await self.page.get_by_text("Reports", exact=True).nth(1).click(timeout=15000)
             for _ in range(40):
@@ -167,6 +212,7 @@ class Portal:
         try:
             await open_fn([])
             await self.page.wait_for_timeout(1500)
+            await self._dismiss_popups()
             await self.page.get_by_role("button", name="Generate Report").click(timeout=15000)
             for _ in range(60):
                 if created:
@@ -192,7 +238,8 @@ class Portal:
         return start.isoformat(), end.isoformat()
 
     async def request_ads(self, report_type: str, start: date, end: date, name: str) -> str:
-        limit = ADS_SUMMARY_MAX_DAYS if report_type == "REPORT_TYPE_SUMMARY" else ADS_DAILY_MAX_DAYS
+        limit = (ADS_SUMMARY_MAX_DAYS if report_type == "REPORT_TYPE_SUMMARY"
+                 else ADS_QUERY_MAX_DAYS if report_type == SEARCH_QUERY_REPORT else ADS_DAILY_MAX_DAYS)
         if (end - start).days + 1 > limit:
             raise ValueError(f"{report_type} covers at most {limit} days")
 
@@ -240,6 +287,75 @@ class Portal:
             raise InstamartError("api_error", f"Report download failed: HTTP {r.status}")
         return await r.body()
 
+
+    async def sales_insights(self, queries: list[dict]) -> list[dict]:
+        """Run Sales Dashboard queries through the dashboard's own requests.
+
+        Each page load sends a few POST /api/v1/sales/metric requests; each one is sent with the next
+        query's dimension, date range and page instead (the page signs it as usual), and the reply is
+        kept. Reloads until every query (and every further page of rows) has a reply.
+        queries: {"key", "dimension" (INSIGHT_DIMS key), "from", "to"} -> [{**query, "rows"}]."""
+        todo = [dict(q, offset=0) for q in queries]
+        done: dict = {}
+
+        async def route(r):
+            if not todo:
+                await r.continue_()
+                return
+            q = todo.pop(0)
+            try:
+                body = json.loads(r.request.post_data_buffer.decode())
+                m = body["salesMetricsQuery"]
+                a, b = date.fromisoformat(q["from"]), date.fromisoformat(q["to"])
+                m["dimensions"] = INSIGHT_DIMS[q["dimension"]]
+                m["metrics"] = INSIGHT_METRICS
+                m["paginationContext"] = {"offset": str(q["offset"]), "size": INSIGHT_PAGE}
+                m["tagFilters"] = []
+                m["filter"] = {"logicalOperator": "LOGICAL_OPERATOR_AND", "filters": [{
+                    "field": "METRIC_FILTER_TYPE_DATE", "comparisonOperator": "COMPARISON_OPERATOR_BETWEEN", "values": [],
+                    "dateRange": {"startDate": {"year": a.year, "month": a.month, "day": a.day},
+                                  "endDate": {"year": b.year, "month": b.month, "day": b.day}}}]}
+                resp = await r.fetch(post_data=json.dumps(body))
+                text = await resp.text()
+            except Exception as e:  # noqa: BLE001 - reported once the page loads stop
+                raise_later.append(InstamartError("api_error", f"Sales dashboard query failed: {str(e)[:200]}"))
+                await r.abort()
+                return
+            if resp.status != 200:
+                self.log.append({"insights_error": q["key"], "status": resp.status, "reply": text[:200]})
+                raise_later.append(InstamartError("api_error", f"Sales dashboard query refused: HTTP {resp.status} {text[:200]}"))
+            else:
+                reply = json.loads(text)
+                done.setdefault(q["key"], dict(q, rows=[]))["rows"].extend(reply.get("rows", []))
+                nxt = reply.get("nextOffset")
+                if nxt and str(nxt) != str(q["offset"]):
+                    todo.insert(0, dict(q, offset=int(nxt)))
+            await r.fulfill(response=resp)
+
+        raise_later: list = []
+        await self._fresh()
+        await self.page.route("**/api/v1/sales/metric", route)
+        try:
+            for _ in range(INSIGHT_MAX_LOADS):
+                if not todo or raise_later:
+                    break
+                before = len(todo)
+                await self.page.goto(SALES_INSIGHTS, wait_until="domcontentloaded", timeout=60000)
+                await ensure_logged_in(self.page)
+                for _ in range(60):  # up to 15 s for the dashboard's requests
+                    await self.page.wait_for_timeout(250)
+                    if not todo or raise_later:
+                        break
+                if len(todo) == before and not raise_later:
+                    raise InstamartError("api_error", "The sales dashboard sent no data requests (the page may have changed)")
+        finally:
+            await self.page.unroute("**/api/v1/sales/metric")
+        if raise_later:
+            raise raise_later[0]
+        if todo:
+            raise InstamartError("timeout", f"Sales dashboard queries left after {INSIGHT_MAX_LOADS} page loads: {len(todo)}")
+        self.log.append({"insights": len(queries), "replies": len(done)})
+        return [done[q["key"]] for q in queries if q["key"] in done]
 
 # ── ads CSV → QCP payloads ──────────────────────────────────────────────────────────
 
@@ -307,3 +423,111 @@ def daily_payload(rows: list[dict], start: date, end: date) -> dict:
             "new_users_acquired": num(r.get("TOTAL_ATTRIBUTED_USER_COUNT")),
         }
     return {"from": start.isoformat(), "to": end.isoformat(), "campaigns": series}
+
+
+# ── breakdown reports → QCP payloads ────────────────────────────────────────────────
+
+def opt_num(v) -> float | None:
+    """Optional number: the portal writes NA (or nothing) where a metric does not apply."""
+    t = str(v if v is not None else "").replace("%", "").replace(",", "").strip()
+    if t in ("", "NA", "-"):
+        return None
+    try:
+        return float(t)
+    except ValueError:
+        return None
+
+
+def _match(v: str) -> str | None:
+    return (v or "").replace("KEYWORD_MATCH_TYPE_", "") or None
+
+
+def breakdown_payload(rows: list[dict], dimension: str, start: date, end: date) -> dict:
+    """Placement / Product / City x Campaign rows (totals over [start, end]) -> ads_breakdown."""
+    out = []
+    for r in rows:
+        if dimension == "keyword":
+            prop, kw, mt = r.get("AD_PROPERTY") or "", r.get("KEYWORD") or "", _match(r.get("MATCH_TYPE", ""))
+            # Recommendation / banner placements have no keyword: the placement is the row.
+            key, label = f"{prop}|{kw}|{mt or ''}", kw if kw and kw != "NA" else prop or "Placement"
+            extra = {"matchType": mt, "adProperty": prop or None}
+        elif dimension == "product":
+            key, label, extra = r.get("PRODUCT_ID") or "", r.get("PRODUCT_NAME") or r.get("PRODUCT_ID") or "", {}
+        else:
+            key = label = (r.get("CITY") or "").strip()
+            extra = {}
+        if not key:
+            continue
+        out.append({"campaignId": r["CAMPAIGN_ID"], "dimension": dimension, "dimKey": key, "label": label, **extra,
+                    "impressions": num(r.get("TOTAL_IMPRESSIONS")), "clicks": num(r.get("TOTAL_CLICKS")),
+                    "spend": num(r.get("TOTAL_BUDGET_BURNT")), "atc": num(r.get("TOTAL_A2C")), "sales": num(r.get("TOTAL_GMV")),
+                    "conversions": num(r.get("TOTAL_CONVERSIONS")), "roi": opt_num(r.get("TOTAL_ROI")),
+                    "ecpm": opt_num(r.get("eCPM")), "ecpc": opt_num(r.get("eCPC")), "adRank": opt_num(r.get("AD_RANK"))})
+    return {"from": start.isoformat(), "to": end.isoformat(), "dimensions": [dimension], "rows": out}
+
+
+def search_queries_payload(rows: list[dict], start: date, end: date) -> dict:
+    """Search Query x Campaign (daily) -> ads_keywords payload with dimension "search_query".
+    Instamart does not split add-to-carts into direct / indirect: all of them count as direct."""
+    days: dict = {}
+    for r in rows:
+        d = (r.get("METRICS_DATE") or "")[:10]
+        q = (r.get("SEARCH_QUERY") or "").strip()
+        if not d or not q:
+            continue
+        total, direct = num(r.get("TOTAL_GMV")), num(r.get("TOTAL_DIRECT_GMV_7_DAYS"))
+        kw, mt, product = r.get("KEYWORD") or "", _match(r.get("MATCH_TYPE", "")), r.get("PRODUCT_NAME") or ""
+        days.setdefault((r["CAMPAIGN_ID"], d), []).append({
+            "id": f"{kw}|{q}|{product}", "search_query": q, "keyword": kw, "match_type": mt, "product": product,
+            "impressions": num(r.get("TOTAL_IMPRESSIONS")), "budget_consumed": num(r.get("TOTAL_BUDGET_BURNT")),
+            "clicks": num(r.get("TOTAL_CLICKS")), "direct_atc": num(r.get("TOTAL_A2C")), "indirect_atc": 0,
+            "direct_sales": min(direct, total), "indirect_sales": max(total - direct, 0),
+            "direct_quantities_sold": num(r.get("TOTAL_CONVERSIONS")), "indirect_quantities_sold": 0,
+            "most_viewed_position": opt_num(r.get("AD_RANK")),
+        })
+    return {"from": start.isoformat(), "to": end.isoformat(),
+            "days": [{"campaignId": c, "date": d, "reporting": {"search_query": lst}} for (c, d), lst in sorted(days.items())]}
+
+
+# ── Sales Dashboard replies → QCP payload ───────────────────────────────────────────
+
+def insight_queries(start: date, end: date) -> list[dict]:
+    """Daily brand totals (100-day pages) and city / product totals per 7-day window, newest last."""
+    qs = [{"key": f"day:{a}", "dimension": "day", "from": a.isoformat(), "to": b.isoformat()}
+          for a, b in windows(start, end, INSIGHT_DAY_WINDOW)]
+    for a, b in windows(start, end, INSIGHT_WINDOW):
+        for dim in ("city", "product"):
+            qs.append({"key": f"{dim}:{a}", "dimension": dim, "from": a.isoformat(), "to": b.isoformat()})
+    return qs
+
+
+def _metrics(row: dict) -> dict:
+    vals = {m.get("name"): m for m in row.get("metricValues", [])}
+    cur = lambda n: (vals.get(f"SALES_METRICS_METRIC_TYPE_{n}") or {}).get("currentValue")
+    bench = lambda n: ((vals.get(f"SALES_METRICS_METRIC_TYPE_{n}") or {}).get("benchmark") or {}).get("benchmarkValue")
+    return {"sales": num(cur("SALES")), "units": num(cur("UNITS_SOLD")), "orders": num(cur("ORDERS")), "customers": num(cur("CUSTOMERS")),
+            "sov": opt_num(cur("SOV")), "marketShare": opt_num(cur("MARKET_SHARE")), "ctr": opt_num(cur("CTR")), "cvr": opt_num(cur("CVR")),
+            "ctrBenchmark": opt_num(bench("CTR")), "cvrBenchmark": opt_num(bench("CVR"))}
+
+
+def insights_payload(replies: list[dict], start: date, end: date) -> dict:
+    out = []
+    for rep in replies:
+        for row in rep.get("rows", []):
+            dims = row.get("dimensions") or []
+            d = dims[0] if dims else {}
+            meta = d.get("metadata") or {}
+            if rep["dimension"] == "day":
+                day = str(d.get("value") or "")[:10]
+                if not day:
+                    continue
+                out.append({"fromDate": day, "toDate": day, "dimension": "total", "dimKey": "all", "label": "All", **_metrics(row)})
+            else:
+                key = str(d.get("value") or "")
+                if not key:
+                    continue
+                label = (meta.get("product_name") or key) if rep["dimension"] == "product" else (meta.get("city_name") or key).title()
+                out.append({"fromDate": rep["from"], "toDate": rep["to"], "dimension": rep["dimension"], "dimKey": key, "label": label,
+                            **({"uom": meta.get("uom"), "mrp": opt_num(meta.get("mrp"))} if rep["dimension"] == "product" else {}),
+                            **_metrics(row)})
+    return {"from": start.isoformat(), "to": end.isoformat(), "rows": out}

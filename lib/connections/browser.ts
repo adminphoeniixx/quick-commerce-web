@@ -2,7 +2,7 @@
 // and scheduled report downloads for platforms without an official API.
 import { ApiError } from "@/lib/http";
 
-export const BROWSER_PLATFORMS = ["blinkit", "blinkit-ads"] as const;
+export const BROWSER_PLATFORMS = ["blinkit", "blinkit-ads", "instamart"] as const;
 
 export function browserSupported(platformSlug: string): boolean {
   return (BROWSER_PLATFORMS as readonly string[]).includes(platformSlug) && Boolean(process.env.BROWSER_SERVICE_URL);
@@ -61,7 +61,7 @@ export async function checkSession(id: bigint, platform: string): Promise<{ ok: 
 export const deleteProfile = (id: bigint) => call(`/profiles/${id}`, { method: "DELETE" }).then(json<{ deleted: boolean }>);
 
 export interface FetchedReport {
-  type: "sales_summary" | "product_listing" | "stock_on_hand" | "listing_seo" | "search_seo" | "location_analytics" | "ads_account" | "ads_campaigns" | "ads_daily" | "ads_keywords" | "ads_bids" | "ads_campaign_action";
+  type: "sales_summary" | "product_listing" | "stock_on_hand" | "listing_seo" | "search_seo" | "location_analytics" | "ads_account" | "ads_campaigns" | "ads_daily" | "ads_keywords" | "ads_breakdown" | "sales_insights" | "instamart_sales" | "ads_bids" | "ads_campaign_action";
   range: string | null;
   status: "ok" | "failed";
   fileName?: string;

@@ -15,6 +15,10 @@ export interface NormalizedSalesRow {
   productName?: string;
   mrp?: number;
   category?: string;
+  // Store-level exports (Instamart Sales Summary): the dark store the row was sold from.
+  storeId?: string;
+  storeArea?: string;
+  storeCity?: string;
 }
 
 export interface RowError {

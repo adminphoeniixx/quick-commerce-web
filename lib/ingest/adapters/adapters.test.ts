@@ -52,4 +52,16 @@ describe("instamart sales adapter: Brand Portal Sales Summary report", () => {
     expect(errors).toHaveLength(0);
     expect(rows[0]).toMatchObject({ skuCode: "DL8UUPI0JR", date: "2026-11-29", gmv: 630, unitsSold: 3, productName: "FROZEN FUN Belgian Chocolate Ice Cream Cup", mrp: 210, category: "Ice Cream Cup" });
   });
+
+  it("keeps the dark store of each row (STORE_ID, AREA_NAME, CITY)", () => {
+    const { rows } = getAdapter("instamart").parse([
+      { ORDERED_DATE: "2026-11-29", CITY: "delhi", AREA_NAME: "saket", STORE_ID: " 1203 ", ITEM_CODE: "A1", UNITS_SOLD: "1", GMV: "210" },
+    ]);
+    expect(rows[0]).toMatchObject({ storeId: "1203", storeArea: "saket", storeCity: "delhi" });
+  });
+
+  it("leaves store fields empty for platforms without store-level exports", () => {
+    const { rows } = getAdapter("blinkit").parse([{ "SKU Code": "B1", Date: "2026-11-29", GMV: "100", "Units Sold": "1", STORE_ID: "9" }]);
+    expect(rows[0].storeId).toBeUndefined();
+  });
 });

@@ -184,6 +184,18 @@ def newest_chrome_download(since: float) -> Path | None:
     return max(files, key=lambda f: f.stat().st_mtime) if files else None
 
 
+def stay_awake() -> None:
+    """macOS: keep the laptop out of idle sleep while this MCP runs a long sync. Sleep drops the
+    Chrome DevTools connection mid-run (seen as "Target page, context or browser has been closed").
+    caffeinate -w exits by itself when this process ends."""
+    if sys.platform != "darwin" or _state.get("caffeinate"):
+        return
+    import shutil
+    import subprocess
+    if shutil.which("caffeinate"):
+        _state["caffeinate"] = subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
+
+
 def out(value) -> str:
     return json.dumps(value, ensure_ascii=False, default=str)
 
@@ -361,16 +373,22 @@ async def blinkit_ads_sync(mode: str = "recent", brand_id: str = "", target: str
 
 # ── Instamart Brand Portal (partner.instamart.in): sales + ads reports ──────────────
 @mcp.tool()
-async def instamart_sync(mode: str = "recent", sales: bool = True, ads: bool = True, brand_id: str = "", target: str = "") -> str:
+async def instamart_sync(mode: str = "recent", sales: bool = True, ads: bool = True, breakdowns: bool = True,
+                         insights: bool = True, brand_id: str = "", target: str = "") -> str:
     """Pull the logged-in Instamart Brand Portal into QCP using the portal's own reports (read-only).
     sales: Sales Summary (day x dark store x product units + GMV) -> Instamart sales import.
     ads: campaign summary (1 year) + daily campaign performance -> Ads pages (platform instamart-ads).
-    mode recent = sales last 31 days, ads daily last 14 days; full = 1 year of both (12 sales
-    reports, 4 ads daily reports). Reports take a few minutes each to build; this waits up to
-    20 minutes. Needs an Instamart login (email + OTP) in the agent Chrome. target: "live" | "local"."""
+    breakdowns: keyword/placement, product and city x campaign totals (last 30 days; full also last
+    90 days) + daily search queries (last 14 days; full 90) -> Ads Keywords / Insights pages.
+    insights: Sales Dashboard SOV, market share, CTR, CVR, sales, orders: daily brand totals and
+    city / product totals per 7 days (last 30 days; full 90) -> Instamart visibility.
+    mode recent = sales last 31 days, ads daily last 14 days; full = 1 year of sales and ads.
+    Reports take a few minutes each to build; this waits up to 20 minutes. Needs an Instamart
+    login (email + OTP) in the agent Chrome. target: "live" | "local"."""
     import instamart as im
     if mode not in ("recent", "full"):
         raise ValueError("mode must be recent or full")
+    stay_awake()
     page = await im.portal_page(await context())
     portal = im.Portal(page)
     end = im.ist_today() - timedelta(days=1)  # the portal refreshes yesterday's data in the morning
@@ -389,6 +407,15 @@ async def instamart_sync(mode: str = "recent", sales: bool = True, ads: bool = T
             d_from = end - timedelta(days=364 if mode == "full" else 13)
             for i, (a, b) in enumerate(im.windows(d_from, end, im.ADS_DAILY_MAX_DAYS)):
                 ad_names[f"qcp_daily{i}_{stamp}"] = ("REPORT_TYPE_CAMPAIGN_X_DATE", a, b)
+        if breakdowns:
+            periods = [(end - timedelta(days=29), end)] + ([(end - timedelta(days=89), end)] if mode == "full" else [])
+            for j, (a, b) in enumerate(periods):
+                for rtype in im.BREAKDOWNS:
+                    ad_names[f"qcp_{rtype.rsplit('_', 1)[-1].lower()}{j}_{stamp}"] = (rtype, a, b)
+            q_from = end - timedelta(days=89 if mode == "full" else 13)
+            for i, (a, b) in enumerate(im.windows(q_from, end, im.ADS_QUERY_MAX_DAYS)):
+                ad_names[f"qcp_query{i}_{stamp}"] = (im.SEARCH_QUERY_REPORT, a, b)
+        if ad_names:
             for name, (rtype, a, b) in ad_names.items():
                 await portal.request_ads(rtype, a, b, name); await page.wait_for_timeout(2000)
         steps.append({"step": "requested", "sales": len(sales_ranges), "ads": len(ad_names)})
@@ -419,19 +446,46 @@ async def instamart_sync(mode: str = "recent", sales: bool = True, ads: bool = T
     try:
         if ad_names:
             urls = await portal.wait_ads(list(ad_names))
-            reports = []
+            reports, queries = [], []
             for name, (rtype, a, b) in ad_names.items():
-                rows = im.csv_rows(await portal.download(urls[name]))
+                try:
+                    data = await portal.download(urls[name])
+                except im.InstamartError:
+                    # The signed link can go stale while other reports build: fetch a fresh one once.
+                    data = await portal.download((await portal.wait_ads([name]))[name])
+                rows = im.csv_rows(data)
                 if rtype == "REPORT_TYPE_SUMMARY":
                     reports.insert(0, {"type": "ads_campaigns", "data": im.campaigns_payload(rows, a, b)})
-                else:
+                elif rtype == "REPORT_TYPE_CAMPAIGN_X_DATE":
                     reports.append({"type": "ads_daily", "data": im.daily_payload(rows, a, b)})
-            res = await qcp(target).import_ads(reports, brand_id or None, platform="instamart-ads")
-            out_qcp["ads"] = res.get("results")
+                elif rtype in im.BREAKDOWNS:
+                    reports.append({"type": "ads_breakdown", "data": im.breakdown_payload(rows, im.BREAKDOWNS[rtype][0], a, b)})
+                else:
+                    queries.append((rows, a, b))
+            if queries:
+                # One ads_keywords payload for the whole span: its import replaces every day it covers.
+                q_rows = [r for rows, _, _ in queries for r in rows]
+                reports.append({"type": "ads_keywords", "data": im.search_queries_payload(
+                    q_rows, min(a for _, a, _ in queries), max(b for _, _, b in queries))})
+            results = []
+            for i in range(0, len(reports), 8):  # the import API takes up to 8 reports per call
+                res = await qcp(target).import_ads(reports[i:i + 8], brand_id or None, platform="instamart-ads")
+                results.extend(res.get("results") or [])
+            out_qcp["ads"] = results
             steps.append({"step": "ads", "ok": True, "reports": len(reports),
                           "campaigns": len(reports[0]["data"]["campaigns"]) if reports and reports[0]["type"] == "ads_campaigns" else 0})
     except Exception as e:  # noqa: BLE001
         steps.append({"step": "ads", "ok": False, "reason": str(e)[:300]})
+        failed = failed or {"code": getattr(e, "code", "qcp_error"), "reason": str(e)[:300]}
+    try:
+        if insights and not (failed and failed.get("code") in ("login_required", "blocked")):
+            i_from = end - timedelta(days=89 if mode == "full" else 29)
+            replies = await portal.sales_insights(im.insight_queries(i_from, end))
+            payload = im.insights_payload(replies, i_from, end)
+            out_qcp["insights"] = (await qcp(target).import_insights(payload, brand_id or None)).get("results")
+            steps.append({"step": "insights", "ok": True, "rows": len(payload["rows"])})
+    except Exception as e:  # noqa: BLE001
+        steps.append({"step": "insights", "ok": False, "reason": str(e)[:300]})
         failed = failed or {"code": getattr(e, "code", "qcp_error"), "reason": str(e)[:300]}
     return out({"synced": failed is None, "target": qcp(target).target, "mode": mode, "steps": steps, "portal": portal.log,
                 **({"failure": failed} if failed else {}), "qcp": out_qcp})
@@ -591,6 +645,78 @@ async def blinkit_keyword_rank(top: int = 10, keywords: list[str] | None = None,
     return out({"target": client.target, "panel": client.base, "city": payload["city"], "location": payload["location"],
                 "results": {r["keyword"]: len(r["products"]) for r in payload["results"]},
                 "rawFile": str(raw), "qcp": imported, "next": "See Keyword Intelligence → Blinkit search SEO in QCP"})
+
+
+IM_RUNS_PER_DAY = 2  # instamart_keyword_rank runs per day from this laptop (swiggy.com answers 429 quickly)
+
+
+@mcp.tool()
+async def instamart_keyword_rank(keywords: list[str] | None = None, areas: list[str] | None = None, max_areas: int = 20,
+                                 save: bool = True, brand_id: str = "", target: str = "") -> str:
+    """Product rank and dark-store availability on the Instamart customer site (swiggy.com/instamart),
+    without login. For each delivery area it sets the location, searches each keyword and records
+    every product card in order: in stock / sold out, Ad slot, price/MRP, and the dark store (podId,
+    the same id as the Brand Portal STORE_ID) that serves the area. Areas default to the brand's
+    Instamart dark stores in QCP (from synced sales, best sellers first; run instamart_sync first);
+    `areas` overrides them as "area, city" strings. keywords default to the brand name. Max 5
+    keywords and 40 areas a run, 15s between searches; stops on HTTP 429. save=True imports into
+    QCP (Seller → Locations with Instamart chosen). target: "live" | "local" QCP panel."""
+    import instamart_search as ims
+    if _kw_runs("instamart") >= IM_RUNS_PER_DAY:
+        return out({"synced": False, "code": "daily_limit", "reason": f"instamart_keyword_rank already ran {IM_RUNS_PER_DAY}x today from this computer; try tomorrow."})
+    client = qcp(target)
+    bid = brand_id or client.brand_id
+    if not keywords:
+        brands = (await client.get("/api/brands")).get("brands") or []
+        name = next((b["name"] for b in brands if str(b.get("id")) == str(bid)), "")
+        keywords = [name.lower()] if name else []
+    keywords = [k.strip() for k in keywords or [] if k and k.strip()][:ims.MAX_KEYWORDS]
+    if not keywords:
+        raise ValueError("No keywords: pass keywords, or check the QCP brand")
+    if areas:
+        wanted = [{"area": a.split(",")[0].strip(), "city": (a.split(",")[1].strip() if "," in a else "delhi")} for a in areas if a.strip()]
+    else:
+        to = time.strftime("%Y-%m-%d")
+        frm = time.strftime("%Y-%m-%d", time.localtime(time.time() - 364 * 86400))
+        stores = (await client.get(f"/api/seller/stores?brandId={bid}&platform=instamart&from={frm}&to={to}")).get("stores") or []
+        seen, wanted = set(), []
+        for s in stores:  # best sellers first; one search per area (several stores can share a name)
+            k = ((s.get("area") or "").lower(), (s.get("city") or "").lower())
+            if k[0] and k not in seen:
+                seen.add(k)
+                wanted.append({"area": k[0], "city": k[1]})
+        if not wanted:
+            raise ValueError("No Instamart dark stores in QCP yet: run instamart_sync (sales) first, or pass areas")
+    wanted = wanted[:max(1, min(max_areas, ims.MAX_AREAS))]
+    _kw_mark("instamart")
+    stay_awake()
+    ctx = await context()
+    page = await ctx.new_page()
+    imported, errors = [], []
+
+    async def on_area(entry):
+        if not save or not entry.get("results"):
+            return
+        payload = {"city": ims.city_name(entry["city"]).title(), "location": f"{entry['area'].title()}, {ims.city_name(entry['city']).title()}",
+                   "date": ims.today(), "results": entry["results"],
+                   **({"facilityId": int(entry["podId"])} if str(entry.get("podId") or "").isdigit() else {})}
+        try:
+            imported.append(await client.import_search(payload, bid, platform="instamart"))
+        except Exception as e:  # noqa: BLE001 - reported back, the run goes on
+            errors.append({"area": entry["area"], "error": str(e)[:200]})
+    try:
+        run = await ims.check_areas(ctx, page, wanted, keywords, HERE / "downloads" / "instamart_geocode.json", on_area)
+    finally:
+        await page.close()
+    DOWNLOADS.mkdir(exist_ok=True)
+    raw = DOWNLOADS / f"{time.strftime('%Y%m%d-%H%M%S')}_instamart_search.json"
+    raw.write_text(json.dumps(run, ensure_ascii=False))
+    own = lambda e: [p for r in e.get("results") or [] for p in r["products"] if p["brand"].lower().replace(" ", "") in {k.replace(" ", "") for k in keywords}]
+    return out({"target": client.target, "keywords": keywords, "areasChecked": sum(1 for a in run["areas"] if a.get("results")),
+                "areas": [{"area": a["area"], "city": a["city"], "store": a.get("podId"), "error": a.get("error"),
+                           "brandInStock": sum(1 for p in own(a) if not p["soldOut"]), "brandSoldOut": sum(1 for p in own(a) if p["soldOut"])} for a in run["areas"]],
+                "imported": len(imported), "importErrors": errors, "rawFile": str(raw),
+                "next": "See Seller → Locations (Instamart) in QCP"})
 
 
 @mcp.tool()

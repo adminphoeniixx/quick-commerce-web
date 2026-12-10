@@ -13,6 +13,7 @@ const REPORT_LABELS: Record<string, string> = {
   product_listing: "Product list (catalog)", stock_on_hand: "Stock on hand (inventory)",
   listing_seo: "Listing SEO (content, stores, availability)", search_seo: "blinkit.com search SEO",
   ads_account: "Ad account, wallet & insights", ads_campaigns: "Ad campaigns", ads_daily: "Daily campaign performance", ads_keywords: "Keyword performance",
+  ads_breakdown: "Ad breakdown (keyword, product, city)", sales_insights: "Sales dashboard (SOV, market share)",
 };
 
 export const GET = handler(async (req, ctx: { params: { id: string } }) => {

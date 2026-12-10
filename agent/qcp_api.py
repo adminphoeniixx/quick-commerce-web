@@ -91,15 +91,15 @@ class QcpClient:
                 raise RuntimeError(body.get("message") or f"HTTP {r.status_code}")
             return body.get("data", {})
 
-    async def import_search(self, payload: dict, brand_id: str | None = None) -> dict:
-        """blinkit.com search results for ad keywords → POST /api/seo/search/import."""
+    async def import_search(self, payload: dict, brand_id: str | None = None, platform: str = "blinkit") -> dict:
+        """Customer-site search results (blinkit.com, or swiggy.com/instamart per delivery area) → POST /api/seo/search/import."""
         async with httpx.AsyncClient(timeout=180) as http:
             for attempt in range(2):
                 if not self.token or attempt:
                     await self._login(http)
                 r = await http.post(f"{self.base}/api/seo/search/import", headers={"authorization": f"Bearer {self.token}"},
                                     cookies={"qcp_org": self.org_cookie} if self.org_cookie else None,
-                                    json={"brandId": brand_id or self.brand_id, "payload": payload})
+                                    json={"brandId": brand_id or self.brand_id, "platform": platform, "payload": payload})
                 if r.status_code != 401:
                     break
             body = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
@@ -115,6 +115,25 @@ class QcpClient:
                     await self._login(http)
                 r = await http.post(
                     f"{self.base}/api/seo/import",
+                    headers={"authorization": f"Bearer {self.token}"},
+                    cookies={"qcp_org": self.org_cookie} if self.org_cookie else None,
+                    json={"brandId": brand_id or self.brand_id, "payload": payload},
+                )
+                if r.status_code != 401:
+                    break
+            body = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
+            if r.is_error:
+                raise RuntimeError(body.get("message") or f"HTTP {r.status_code}")
+            return body.get("data", {})
+
+    async def import_insights(self, payload: dict, brand_id: str | None = None) -> dict:
+        """Instamart Sales Dashboard payload (services/browser/instamart.py) → POST /api/insights/import."""
+        async with httpx.AsyncClient(timeout=300) as http:
+            for attempt in range(2):
+                if not self.token or attempt:
+                    await self._login(http)
+                r = await http.post(
+                    f"{self.base}/api/insights/import",
                     headers={"authorization": f"Bearer {self.token}"},
                     cookies={"qcp_org": self.org_cookie} if self.org_cookie else None,
                     json={"brandId": brand_id or self.brand_id, "payload": payload},

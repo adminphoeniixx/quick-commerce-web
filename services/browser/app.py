@@ -347,7 +347,7 @@ class SyncBody(BaseModel):
 
 
 # Syncs run as background jobs (a full sync can take many minutes); callers poll status.
-PLATFORM_TITLES = {"blinkit": "Blinkit", "blinkit-ads": "Blinkit Ads"}
+PLATFORM_TITLES = {"blinkit": "Blinkit", "blinkit-ads": "Blinkit Ads", "instamart": "Instamart"}
 DEFAULT_STEP_SECONDS = 25  # estimate per report until real durations are known
 IMPORT_SECONDS = 15        # time the QCP app needs to save the files afterwards
 # blinkit.com search ≈ 15s per keyword (12s guard pause + page load until results arrive); Seller Hub listing SEO ≈ 70s.

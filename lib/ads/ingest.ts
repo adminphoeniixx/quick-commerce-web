@@ -1,13 +1,13 @@
 // Loads Blinkit Ads payloads (services/browser/blinkit_ads.py) into QCP:
 // account → AdAccountSnapshot, campaigns → AdCampaign, daily → AdCampaignDaily,
-// keywords → AdKeywordDaily. Every window is replaced, so re-syncs never double count
+// keywords → AdKeywordDaily, Instamart breakdowns → AdBreakdownPeriod. Every window is replaced, so re-syncs never double count
 // and late portal corrections (data refreshes a day later) overwrite older numbers.
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import type { ChannelCtx } from "@/lib/channels/ingest";
 import { DB_PARALLEL, mapLimit } from "@/lib/util/map-limit";
 
-export const AD_REPORT_TYPES = ["ads_account", "ads_campaigns", "ads_daily", "ads_keywords"] as const;
+export const AD_REPORT_TYPES = ["ads_account", "ads_campaigns", "ads_daily", "ads_keywords", "ads_breakdown"] as const;
 export type AdReportType = (typeof AD_REPORT_TYPES)[number];
 export const isAdReport = (t: string): t is AdReportType => (AD_REPORT_TYPES as readonly string[]).includes(t);
 
@@ -130,7 +130,8 @@ export async function ingestAdKeywords(ctx: ChannelCtx, p: J): Promise<{ rows: n
         // Search campaigns report keywords; recommendation / banner campaigns report placements
         // (asset_type), sometimes several rows per placement and day, without any id.
         const label = String(r[dimension] || r.keyword || r.asset_type || r.name || r.id || NO_KEYWORD);
-        const matchType = dimension === "keyword" ? ((r.match_type as string) ?? null) : "PLACEMENT";
+        // Instamart search queries carry the bid keyword's match type, like keywords do.
+        const matchType = dimension === "keyword" || dimension === "search_query" ? ((r.match_type as string) ?? null) : "PLACEMENT";
         const base = `${dimension}:${r.sub_campaign_id ?? r.id ?? label}:${matchType ?? ""}`;
         let dimKey = base;
         for (let i = 2; seen.has(dimKey); i++) dimKey = `${base}#${i}`;
@@ -152,6 +153,37 @@ export async function ingestAdKeywords(ctx: ChannelCtx, p: J): Promise<{ rows: n
   return { rows: rows.length, from, to };
 }
 
+const BREAKDOWN_DIMENSIONS = new Set(["keyword", "product", "city"]);
+const optNum = (v: unknown): number | null => (v == null || v === "" ? null : Number.isFinite(Number(v)) ? Number(v) : null);
+
+/** Instamart Ads breakdown reports (placement/keyword, product, city x campaign): one total per
+ *  row over [from, to]. Re-importing the same period and dimension replaces it. */
+export async function ingestAdBreakdown(ctx: ChannelCtx, p: J): Promise<{ rows: number; from: string; to: string }> {
+  const from = String(p.from), to = String(p.to);
+  const dimensions = ((p.dimensions as string[]) ?? []).filter((d) => BREAKDOWN_DIMENSIONS.has(d));
+  if (!dimensions.length) throw new Error("ads_breakdown needs dimensions (keyword, product or city)");
+  const seen = new Set<string>();
+  const rows: Prisma.AdBreakdownPeriodCreateManyInput[] = [];
+  for (const r of (p.rows as J[]) ?? []) {
+    const dimension = String(r.dimension);
+    if (!dimensions.includes(dimension)) continue;
+    const key = `${r.campaignId}|${dimension}|${r.dimKey}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    rows.push({
+      ...ctx, campaignId: String(r.campaignId), fromDate: day(from), toDate: day(to), dimension, dimKey: String(r.dimKey),
+      label: String(r.label ?? r.dimKey), matchType: (r.matchType as string) || null, adProperty: (r.adProperty as string) || null,
+      impressions: int(r.impressions), clicks: int(r.clicks), spend: dec(r.spend), atc: int(r.atc), sales: dec(r.sales),
+      conversions: int(r.conversions), roi: optNum(r.roi), ecpm: optNum(r.ecpm), ecpc: optNum(r.ecpc), adRank: optNum(r.adRank),
+    });
+  }
+  await prisma.$transaction([
+    prisma.adBreakdownPeriod.deleteMany({ where: { brandId: ctx.brandId, platformId: ctx.platformId, fromDate: day(from), toDate: day(to), dimension: { in: dimensions } } }),
+    prisma.adBreakdownPeriod.createMany({ data: rows, skipDuplicates: true }),
+  ]);
+  return { rows: rows.length, from, to };
+}
+
 /** Ingests one ad payload; returns rows imported and the covered period (for ChannelReport). */
 export async function ingestAdReport(ctx: ChannelCtx, type: AdReportType, payload: J): Promise<{ rows: number; from?: string; to?: string }> {
   switch (type) {
@@ -159,5 +191,6 @@ export async function ingestAdReport(ctx: ChannelCtx, type: AdReportType, payloa
     case "ads_campaigns": return { rows: await ingestAdCampaigns(ctx, payload), from: String(payload.from), to: String(payload.to) };
     case "ads_daily": return ingestAdDaily(ctx, payload);
     case "ads_keywords": return ingestAdKeywords(ctx, payload);
+    case "ads_breakdown": return ingestAdBreakdown(ctx, payload);
   }
 }

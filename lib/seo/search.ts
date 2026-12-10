@@ -21,9 +21,15 @@ const num = (v: unknown): number | null => {
 const str = (v: unknown) => (typeof v === "string" ? v.trim() : v == null ? "" : String(v));
 
 async function ownMatchers(brandId: bigint, platformId: number) {
-  const own = await prisma.channelProduct.findMany({ where: { brandId, platformId }, select: { productId: true, brandName: true } });
-  const ids = new Set(own.map((o) => o.productId).filter((x): x is string => !!x));
-  const brands = new Set(own.map((o) => o.brandName?.trim().toLowerCase().replace(/\s+/g, "")).filter((x): x is string => !!x));
+  // Seller-panel products (Blinkit), plus the brand's own SKU codes and name: Instamart has no
+  // channel product feed, and its search cards carry the portal ITEM_CODE (= Sku.skuCode).
+  const [own, skus, brand] = await Promise.all([
+    prisma.channelProduct.findMany({ where: { brandId, platformId }, select: { productId: true, brandName: true } }),
+    prisma.sku.findMany({ where: { brandId }, select: { skuCode: true } }),
+    prisma.brand.findUnique({ where: { id: brandId }, select: { name: true } }),
+  ]);
+  const ids = new Set([...own.map((o) => o.productId), ...skus.map((s) => s.skuCode)].filter((x): x is string => !!x));
+  const brands = new Set([...own.map((o) => o.brandName), brand?.name].map((b) => b?.trim().toLowerCase().replace(/\s+/g, "")).filter((x): x is string => !!x));
   return (pid: string, brand: string) => ids.has(pid) || brands.has(brand.toLowerCase().replace(/\s+/g, ""));
 }
 
