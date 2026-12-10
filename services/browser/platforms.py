@@ -373,6 +373,9 @@ class BlinkitAds(Platform):
         return [(kind, None, label, wrap(kind, fn)) for kind, label, fn in ads.plan(api, body.mode)]
 
 
+REQUEST_GAP_MS = 8000  # pause between Instamart report requests (the portal rate-limits)
+
+
 class Instamart(Platform):
     """partner.instamart.in (Instamart Brand Portal): sales, Instamart Ads and Sales Dashboard metrics.
     The user logs in with email + OTP in the live window; the sync uses the portal's own reports (instamart.py)."""
@@ -420,19 +423,38 @@ class Instamart(Platform):
 
         requested: dict = {}
 
+        failed: dict = {}  # report key -> InstamartError: a refused request fails only its own step
+
+        async def ask(key, fn) -> None:
+            # The portal answers HTTP 429 when reports are requested too fast: pause and try again.
+            for attempt in range(4):
+                try:
+                    await fn()
+                    failed.pop(key, None)
+                    break
+                except im.InstamartError as e:
+                    failed[key] = e
+                    if "429" not in str(e) or attempt == 3:
+                        break
+                    await page.wait_for_timeout(60_000 * (attempt + 1))
+            await page.wait_for_timeout(REQUEST_GAP_MS)
+
         async def request_all() -> list:
             async def run() -> list:
                 keys = []
                 for a, b in sales:
-                    keys.append(await portal.request_sales(a, b))
-                    await page.wait_for_timeout(2000)
+                    keys.append((a.isoformat(), b.isoformat()))
+                    await ask(keys[-1], lambda a=a, b=b: portal.request_sales(a, b))
                 for name, (rtype, a, b) in {**ads, **queries}.items():
-                    await portal.request_ads(rtype, a, b, name)
-                    await page.wait_for_timeout(2000)
+                    await ask(name, lambda rtype=rtype, a=a, b=b, name=name: portal.request_ads(rtype, a, b, name))
                 return keys
             if "task" not in requested:
                 requested["task"] = asyncio.ensure_future(run())
             return await requested["task"]
+
+        def check(key) -> None:
+            if key in failed:
+                raise failed[key]
 
         async def ad_file(name: str) -> bytes:
             try:
@@ -455,12 +477,14 @@ class Instamart(Platform):
         def sales_step(i: int, a, b):
             async def run():
                 key = (await request_all())[i]
+                check(key)
                 return f"instamart_sales_{a}_{b}.xlsx", await portal.download((await portal.wait_sales([key]))[key])
             return run
 
         def ads_step(name: str, rtype: str, a, b):
             async def run():
                 await request_all()
+                check(name)
                 rows = im.csv_rows(await ad_file(name))
                 if rtype == "REPORT_TYPE_SUMMARY":
                     return as_json("ads_campaigns", im.campaigns_payload(rows, a, b))
@@ -472,7 +496,10 @@ class Instamart(Platform):
         async def queries_step():
             # One ads_keywords payload for the whole span: its import replaces every day it covers.
             await request_all()
-            rows = [r for name in queries for r in im.csv_rows(await ad_file(name))]
+            ok = [name for name in queries if name not in failed]
+            if not ok:
+                check(next(iter(queries)))
+            rows = [r for name in ok for r in im.csv_rows(await ad_file(name))]
             spans = list(queries.values())
             return as_json("ads_keywords", im.search_queries_payload(rows, min(a for _, a, _ in spans), max(b for _, _, b in spans)))
 

@@ -222,7 +222,7 @@ agent/                   older experimental GPT agent (not used by the app)
 | `ACCESS.local.md` | live URL and login details (local only) |
 
 parasbhavay@gmail.com
-
+paras.batra1992@gmail.com
 
 cd /Users/rahul/Documents/Nitins_Project/quick-commerce-web
 

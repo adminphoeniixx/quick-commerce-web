@@ -180,7 +180,13 @@ export async function runBrowserSync(connectionId: bigint, trigger: SyncTrigger,
 
   try {
     const hasSuccessfulReport = trigger === "connect" && await prisma.channelReport.findFirst({ where: { brandId: c.brandId, platformId: c.platformId, status: "SUCCESS" }, select: { id: true } });
-    const mode = trigger === "connect" ? connectSyncMode(Boolean(hasSuccessfulReport)) : "recent";
+    // Instamart: keep pulling the full year until a sales report older than 60 days has landed
+    // (a first full sync can be cut short by the portal's rate limit).
+    const backfilled = c.platform.slug !== "instamart" || await prisma.channelReport.findFirst({
+      where: { brandId: c.brandId, platformId: c.platformId, reportType: "instamart_sales", status: "SUCCESS", periodFrom: { lt: new Date(Date.now() - 60 * 86400_000) } },
+      select: { id: true },
+    });
+    const mode = !backfilled ? "full" : trigger === "connect" ? connectSyncMode(Boolean(hasSuccessfulReport)) : "recent";
     const out = await fetchReports(c.id, c.platform.slug, { mode, ...opts });
     if (!out.ok) {
       if (NEEDS_RECONNECT.has(out.code)) {
