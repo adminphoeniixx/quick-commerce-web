@@ -155,13 +155,13 @@ async function metricSalesSummary(s: Scope, range: { from: Date; to: Date }) {
 /** Catalog for platforms without a product export (Instamart): the brand's SKUs listed there, with sales. */
 export async function metricProducts(s: Scope, range: { from: Date; to: Date } | null) {
   const when = range ? Prisma.sql`AND m."metricDate" BETWEEN ${range.from} AND ${range.to}` : Prisma.empty;
-  const rows = await prisma.$queryRaw<{ id: bigint; skuCode: string; name: string; category: string | null; mrp: unknown; units: unknown; gmv: unknown; last: Date | null; updatedAt: Date }[]>`
-    SELECT k.id, k."skuCode", k.name, k.category, k.mrp, SUM(m."unitsSold") AS units, SUM(m.gmv) AS gmv, MAX(m."metricDate") AS last, MAX(l."firstSeenAt") AS "updatedAt"
+  const rows = await prisma.$queryRaw<{ id: bigint; skuCode: string; name: string; category: string | null; imageUrl: string | null; mrp: unknown; units: unknown; gmv: unknown; last: Date | null; updatedAt: Date }[]>`
+    SELECT k.id, k."skuCode", k.name, k.category, k."imageUrl", k.mrp, SUM(m."unitsSold") AS units, SUM(m.gmv) AS gmv, MAX(m."metricDate") AS last, MAX(l."firstSeenAt") AS "updatedAt"
     FROM "PlatformListing" l JOIN "Sku" k ON k.id = l."skuId" LEFT JOIN "DailyMetric" m ON m."listingId" = l.id ${when}
     WHERE l."platformId" = ${s.platformId} AND k."brandId" = ${s.brandId}
     GROUP BY k.id ORDER BY gmv DESC NULLS LAST, k.name`;
   return rows.map((r) => ({
-    id: r.id.toString(), itemId: r.skuCode, productId: r.skuCode, upc: null, name: r.name, brandName: null, businessCategory: r.category,
+    id: r.id.toString(), imageUrl: r.imageUrl, itemId: r.skuCode, productId: r.skuCode, upc: null, name: r.name, brandName: null, businessCategory: r.category,
     mrp: r.mrp == null ? null : n(r.mrp), sellingPrice: n(r.units) ? n(r.gmv) / n(r.units) : null, status: "Listed", uom: null,
     gstPct: null, commissionPct: null, commissionValue: null, fulfillmentFee: null, details: null, updatedAt: r.updatedAt,
     sales: r.last ? { units: n(r.units), gmv: n(r.gmv), lastOrder: r.last.toISOString().slice(0, 10) } : null,

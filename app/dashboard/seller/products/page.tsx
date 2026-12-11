@@ -1,5 +1,6 @@
 "use client";
 import { Fragment, useEffect, useState } from "react";
+import { ProductImage, ImageEditor } from "@/components/seller/InstamartViews";
 import Link from "next/link";
 import { SellerShell, Empty, field, fieldStyle, type SellerMeta } from "@/components/seller/SellerShell";
 import { apiGet, ApiError } from "@/lib/client/api";
@@ -7,7 +8,7 @@ import { DateRangeFilter, type DateSelection } from "@/components/seller/DateRan
 import { platformName } from "@/lib/platforms";
 
 interface Product {
-  id: string; itemId: string; productId: string | null; upc: string | null; name: string; brandName: string | null; uom: string | null;
+  id: string; itemId: string; productId: string | null; upc: string | null; name: string; brandName: string | null; uom: string | null; imageUrl?: string | null;
   mrp: string | null; sellingPrice: string | null; status: string | null; businessCategory: string | null; manufacturer: string | null;
   hsn: string | null; gstPct: string | null; commissionPct: string | null; commissionValue: string | null; fulfillmentFee: string | null;
   details: { group: string; fields: { label: string; value: string | number | null }[] }[]; updatedAt: string;
@@ -51,7 +52,7 @@ function ProductsView({ brandId, platform, meta, version }: { brandId: string; p
           <tbody>{products?.map((p) => (
             <Fragment key={p.id}>
               <tr onClick={() => setOpen(open === p.id ? null : p.id)} className="cursor-pointer border-t" style={{ borderColor: "var(--border)" }}>
-                <td className="px-3 py-2 font-semibold">{p.name}<div className="text-[11px] font-normal" style={{ color: "var(--muted)" }}>{p.brandName}</div></td>
+                <td className="px-3 py-2 font-semibold"><div className="flex items-center gap-3"><ProductImage src={p.imageUrl} name={p.name} /><div>{p.name}<div className="text-[11px] font-normal" style={{ color: "var(--muted)" }}>{p.brandName}</div></div></div></td>
                 <td className="tnum px-3 text-[11px]">Item {p.itemId}<br />PID {p.productId ?? "—"}<br />UPC {p.upc ?? "—"}</td>
                 <td className="px-3">{p.uom ?? "—"}</td><td className="tnum px-3">{inr(p.mrp)}</td><td className="tnum px-3">{inr(p.sellingPrice)}</td>
                 <td className="px-3">{p.status?.replaceAll("_", " ") ?? "—"}</td><td className="px-3">{p.businessCategory ?? "—"}</td>
@@ -75,6 +76,7 @@ function ProductsView({ brandId, platform, meta, version }: { brandId: string; p
                       </div>
                     ))}
                   </div>
+                  {platform === "instamart" && <div className="mb-3"><ImageEditor brandId={brandId} platform={platform} skuCode={p.itemId} current={p.imageUrl} onSaved={(url) => setProducts((ps) => ps?.map((x) => (x.id === p.id ? { ...x, imageUrl: url } : x)) ?? ps)} /></div>}
                   <p className="mt-2 text-[11px]" style={{ color: "var(--muted)" }}>Last updated from {platformName(platform)} {new Date(p.updatedAt).toLocaleString()}{p.sales ? ` · last order ${p.sales.lastOrder}` : ""}</p>
                 </td></tr>
               )}

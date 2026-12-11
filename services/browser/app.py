@@ -331,6 +331,12 @@ class CampaignActionSpec(BaseModel):
     no_end: bool | None = None
 
 
+class AreaSpec(BaseModel):
+    # One Instamart delivery area for the customer-site stock check.
+    area: str = Field(min_length=1, max_length=80)
+    city: str = Field(min_length=1, max_length=60)
+
+
 class SyncBody(BaseModel):
     platform: str
     # full = every range the panel offers; recent = current month + last 30 days.
@@ -344,6 +350,7 @@ class SyncBody(BaseModel):
     search: SearchSpec | None = None
     bids: list[BidSpec] | None = Field(None, max_length=200)  # Blinkit Ads only: apply these, nothing else
     campaign_action: CampaignActionSpec | None = None
+    areas: list[AreaSpec] | None = Field(None, max_length=40)  # Instamart only: stock check per area, nothing else
 
 
 # Syncs run as background jobs (a full sync can take many minutes); callers poll status.

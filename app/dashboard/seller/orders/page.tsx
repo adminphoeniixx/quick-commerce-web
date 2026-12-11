@@ -2,6 +2,7 @@
 import { Fragment, Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { platformName } from "@/lib/platforms";
+import { InstamartOrders } from "@/components/seller/InstamartViews";
 import { Download } from "lucide-react";
 import { SellerShell, Empty, field, fieldStyle, type SellerMeta } from "@/components/seller/SellerShell";
 import { apiGet, ApiError } from "@/lib/client/api";
@@ -38,6 +39,7 @@ function OrdersView({ brandId, platform, meta, version }: { brandId: string; pla
     return () => clearTimeout(t);
   }, [qs, page, version, meta.from]);
 
+  if (platform === "instamart") return <InstamartOrders brandId={brandId} version={version} />;
   if (meta.source === "daily") return <Empty text={`${platformName(platform)} does not export individual orders: it reports units and sales per day, dark store and product. See them on the Sales analysis and Locations pages.`} />;
   if (!meta.from) return <Empty text="No orders for the selected platform yet. Connect or import platform data first." />;
   return (

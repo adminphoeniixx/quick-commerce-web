@@ -88,7 +88,9 @@ async function storeReport(ctx: ChannelCtx, r: FetchedReport, trigger: SyncTrigg
     }
     if (r.type === "listing_seo" || r.type === "search_seo") {
       const payload = JSON.parse(file.toString("utf8"));
-      const res = r.type === "listing_seo" ? await ingestListingSeo(ctx, payload) : await ingestSearch(ctx, payload, searchFacilityId);
+      // An Instamart stock check carries the dark store that served each area in its own payload.
+      const facility = typeof payload.facilityId === "number" ? payload.facilityId : searchFacilityId;
+      const res = r.type === "listing_seo" ? await ingestListingSeo(ctx, payload) : await ingestSearch(ctx, payload, facility);
       const rows = "products" in res ? res.products : res.rows;
       await prisma.channelReport.update({ where: { id: report.id }, data: { rowsTotal: rows, rowsImported: rows } });
       return { ok: true, changed: true, orders: 0, label };

@@ -72,6 +72,11 @@ export async function ingestSearch(ctx: SearchCtx, p: J, facilityId: number | nu
       prisma.searchListingObservation.createMany({ data }),
     ]);
     rows += data.length;
+    // Customer-site cards carry the product image: keep it on the brand's own SKU (Products page).
+    const images = new Map<string, string>();
+    ((r.products as J[]) ?? []).forEach((x) => { const id = str(x.productId), img = str(x.image); if (img.startsWith("https://") && isOwn(id, str(x.brand))) images.set(id, img); });
+    for (const [skuCode, imageUrl] of images)
+      await prisma.sku.updateMany({ where: { brandId: ctx.brandId, skuCode, OR: [{ imageUrl: null }, { imageUrl: { not: imageUrl } }] }, data: { imageUrl } });
     // A dark-store area run is one address, not the city: keep it out of city share-of-voice.
     if (facilityId == null) for (const d of data)
       vis.push({ keyword, cityName: city, date, observedBrand: d.brandName || d.name, skuCode: d.productId, rank: d.rank, page: Math.floor((d.rank - 1) / 12) + 1, isSponsored: d.isAd });

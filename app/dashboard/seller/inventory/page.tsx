@@ -1,5 +1,6 @@
 "use client";
 import { Fragment, useEffect, useState } from "react";
+import { InstamartStock } from "@/components/seller/InstamartViews";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { SellerShell, Empty, type SellerMeta } from "@/components/seller/SellerShell";
 import { apiGet, ApiError } from "@/lib/client/api";
@@ -27,7 +28,13 @@ function cover(days: number | null) {
   return { text: `${days} days`, color: "var(--ink)" };
 }
 
-function InventoryView({ brandId, platform, version }: { brandId: string; platform: string; meta: SellerMeta; version: number }) {
+function InventoryView(props: { brandId: string; platform: string; meta: SellerMeta; version: number }) {
+  // Instamart exports no stock on hand: show the customer-site stock check per dark store instead.
+  if (props.platform === "instamart") return <InstamartStock />;
+  return <StockOnHand {...props} />;
+}
+
+function StockOnHand({ brandId, platform, version }: { brandId: string; platform: string; meta: SellerMeta; version: number }) {
   const [data, setData] = useState<Resp | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -37,7 +44,6 @@ function InventoryView({ brandId, platform, version }: { brandId: string; platfo
 
   if (error) return <p className="text-[13px]" style={{ color: "var(--crit)" }}>{error}</p>;
   if (!data) return <p className="py-10 text-center text-[13px]" style={{ color: "var(--muted)" }}>Loading…</p>;
-  if (!data.totals && platform === "instamart") return <Empty text="The Instamart Brand Portal does not export stock on hand. Dark store availability for Instamart comes from rank checks on the Locations page." />;
   if (!data.totals) return <Empty text="No stock data yet. Press Sync now: QCP pulls Blinkit's Stock on Hand report with every sync." />;
   const t = data.totals;
   return (

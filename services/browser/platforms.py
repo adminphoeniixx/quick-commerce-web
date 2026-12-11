@@ -399,6 +399,9 @@ class Instamart(Platform):
         from datetime import timedelta
         import instamart as im
 
+        areas = getattr(body, "areas", None)
+        if areas:
+            return self._stock_check_plan(page, [a.model_dump() for a in areas], body.search.keywords if body.search else [])
         await page.goto(im.ADS_HOME, wait_until="domcontentloaded", timeout=60000)
         await page.wait_for_timeout(4000)  # a logged-out portal redirects to its login page after load
         await ensure_session(page, self)
@@ -518,5 +521,41 @@ class Instamart(Platform):
         plan.append(("sales_insights", f"{i_from}..{end}", "Sales dashboard (SOV, market share, CTR, CVR)", step(insights_step)))
         return plan
 
+
+def _instamart_stock_check_plan(self, page: Page, areas: list[dict], keywords: list[str]):
+    """Customer-site check (swiggy.com/instamart, no login) per delivery area: which dark store serves
+    it, and whether each of the brand's products is in stock there, with its image. One step per area;
+    a 429 from the site stops the remaining areas (instamart_search.check_areas)."""
+    import os
+    from pathlib import Path
+    import instamart_search as ims
+
+    cache = Path(os.environ.get("PROFILE_DIR", "/data/profiles")) / "instamart_geocode.json"
+    state: dict = {}
+
+    async def run_all() -> dict:
+        if "task" not in state:
+            state["task"] = asyncio.ensure_future(ims.check_areas(page.context, page, areas, keywords, cache))
+        return await state["task"]
+
+    def area_step(i: int, a: dict):
+        async def run() -> tuple[str, bytes]:
+            entry = (await run_all())["areas"]
+            if i >= len(entry):
+                raise SyncError("search_throttled", "Not checked: Instamart limited searches earlier in this run")
+            e = entry[i]
+            if not e.get("results"):
+                raise SyncError("search_failed", e.get("error") or "No results")
+            city = ims.city_name(e["city"]).title()
+            payload = {"city": city, "location": f"{e['area'].title()}, {city}", "date": ims.today(), "results": e["results"],
+                       **({"facilityId": int(e["podId"])} if str(e.get("podId") or "").isdigit() else {})}
+            return "search_seo.json", json.dumps(payload, ensure_ascii=False).encode()
+        return run
+
+    return [("search_seo", f"{a['area'].title()}, {a['city'].title()}", f"Stock check {a['area'].title()}", area_step(i, a))
+            for i, a in enumerate(areas[:ims.MAX_AREAS])]
+
+
+Instamart._stock_check_plan = _instamart_stock_check_plan
 
 PLATFORMS: dict[str, Platform] = {"blinkit": Blinkit(), "blinkit-ads": BlinkitAds(), "instamart": Instamart()}

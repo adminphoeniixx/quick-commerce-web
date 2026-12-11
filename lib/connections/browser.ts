@@ -82,6 +82,8 @@ export interface SyncOptions {
   locations?: boolean;
   /** blinkit.com search SEO for these ad keywords at this delivery location (area + city). */
   search?: { keywords: string[]; location: string; facilityId?: number };
+  /** Instamart only: customer-site stock check in these delivery areas, nothing else. */
+  areas?: { area: string; city: string }[];
   /** Blinkit Ads only: apply these approved keyword bid changes and do nothing else. */
   bids?: { id: string; campaign_id: number; keyword: string; match_type: string; from_cpm: number | null; to_cpm: number }[];
   /** Blinkit Ads only: one verified campaign mutation and no report sync. */
@@ -120,7 +122,7 @@ export async function fetchReports(id: bigint, platform: string, opts: SyncOptio
     platform, mode: opts.mode ?? "recent", ranges: opts.ranges, sales: opts.sales ?? true, catalog: opts.catalog ?? true,
     inventory: opts.inventory ?? opts.catalog ?? true, seo: opts.seo ?? true, locations: opts.locations ?? false,
     search: opts.search && { keywords: opts.search.keywords, location: opts.search.location }, bids: opts.bids,
-    campaign_action: opts.campaignAction,
+    campaign_action: opts.campaignAction, areas: opts.areas,
   }));
   const started = await start.json().catch(() => ({}));
   if (start.status === 409) return { ok: false, code: "busy", message: started.detail || "Connection is busy" };

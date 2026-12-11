@@ -26,6 +26,7 @@ MAX_RESULTS = 40
 IST = timezone(timedelta(hours=5, minutes=30))
 NOMINATIM = "https://nominatim.openstreetmap.org/search"
 CITY_ALIAS = {"noida 1": "noida", "gurgaon": "gurugram", "bangalore": "bengaluru"}
+IMAGE_CDN = "https://instamart-media-assets.swiggy.com/swiggy/image/upload/fl_lossy,f_auto,q_auto,h_272,w_252/"
 ITEM_CODE = re.compile(r"_(\d{4,})_\d+\.(?:png|jpe?g|webp)$", re.I)
 
 
@@ -83,6 +84,7 @@ def parse_search(payload: dict) -> tuple[list[dict], str | None]:
                     "rating": rating.get("value"), "ratingCount": rating.get("count"),
                     "isAd": any((b or {}).get("type") == "BADGE_TYPE_AD" for b in x.get("badges") or []),
                     "soldOut": not bool(x.get("inStock")), "podId": str(v.get("podId") or ""),
+                    "image": IMAGE_CDN + str((v.get("imageIds") or [""])[0]) if (v.get("imageIds") or [None])[0] else None,
                 })
                 return
             for val in x.values():
