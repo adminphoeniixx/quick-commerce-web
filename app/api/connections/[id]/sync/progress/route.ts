@@ -14,6 +14,7 @@ const REPORT_LABELS: Record<string, string> = {
   listing_seo: "Listing SEO (content, stores, availability)", search_seo: "blinkit.com search SEO",
   ads_account: "Ad account, wallet & insights", ads_campaigns: "Ad campaigns", ads_daily: "Daily campaign performance", ads_keywords: "Keyword performance",
   ads_breakdown: "Ad breakdown (keyword, product, city)", sales_insights: "Sales dashboard (SOV, market share)",
+  instamart_catalog: "Catalog (images, MRP, HSN)",
 };
 
 export const GET = handler(async (req, ctx: { params: { id: string } }) => {

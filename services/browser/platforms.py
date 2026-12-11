@@ -519,6 +519,14 @@ class Instamart(Platform):
                  for name, (rtype, a, b) in ads.items()]
         plan.append(("ads_keywords", None, "Ads search queries", step(queries_step)))
         plan.append(("sales_insights", f"{i_from}..{end}", "Sales dashboard (SOV, market share, CTR, CVR)", step(insights_step)))
+
+        async def catalog_step():
+            # Last: it navigates the tab, so every report request above has already been sent.
+            await request_all()
+            return as_json("instamart_catalog", im.catalog_payload(await portal.catalog()))
+
+        if body.catalog:
+            plan.append(("instamart_catalog", None, "Catalog (images, MRP, HSN, health score)", step(catalog_step)))
         return plan
 
 

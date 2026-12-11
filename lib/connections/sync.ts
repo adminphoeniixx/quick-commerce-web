@@ -4,7 +4,7 @@ import { prisma } from "@/lib/db";
 import { writeAudit } from "@/lib/audit";
 import { logger } from "@/lib/logger";
 import { aggregateBrand } from "@/lib/analytics/aggregate";
-import { parseProductListing, parseSalesSummary, parseStockOnHand } from "@/lib/channels/blinkit";
+import { parseProductListing, parseSalesSummary, parseStockOnHand, type CatalogProduct } from "@/lib/channels/blinkit";
 import { ingestCatalog, ingestInventory, ingestOrders, type ChannelCtx } from "@/lib/channels/ingest";
 import { ingestAdReport, isAdReport, AD_REPORT_TYPES } from "@/lib/ads/ingest";
 import { ingestListingSeo } from "@/lib/seo/ingest";
@@ -22,7 +22,7 @@ const NEEDS_RECONNECT = new Set(["login_required"]); // blocks pause the connect
 const REPORT_LABEL: Record<string, string> = {
   product_listing: "Product list", stock_on_hand: "Stock on hand", listing_seo: "Listing SEO", search_seo: "blinkit.com search SEO", location_analytics: "Location analytics",
   ads_account: "Ad account", ads_campaigns: "Ad campaigns", ads_daily: "Daily ad performance", ads_keywords: "Keyword performance",
-  ads_breakdown: "Ad breakdown (keyword, product, city)", sales_insights: "Sales dashboard (SOV, market share)",
+  ads_breakdown: "Ad breakdown (keyword, product, city)", sales_insights: "Sales dashboard (SOV, market share)", instamart_catalog: "Catalog",
 };
 export type SyncTrigger = "connect" | "manual" | "retry" | "scheduled" | "locations";
 
@@ -86,6 +86,16 @@ async function storeReport(ctx: ChannelCtx, r: FetchedReport, trigger: SyncTrigg
       });
       return { ok: true, changed: true, orders: res.rowsOk, label };
     }
+    if (r.type === "instamart_catalog") {
+      // Instamart My Catalog: same catalog rows as a Blinkit product listing, plus each product's image.
+      const payload = JSON.parse(file.toString("utf8")) as { products: (CatalogProduct & { imageUrl?: string | null })[] };
+      const n = await ingestCatalog(ctx, payload.products);
+      for (const p of payload.products) {
+        if (p.imageUrl) await prisma.sku.updateMany({ where: { brandId: ctx.brandId, skuCode: p.itemId }, data: { imageUrl: p.imageUrl } });
+      }
+      await prisma.channelReport.update({ where: { id: report.id }, data: { rowsTotal: payload.products.length, rowsImported: n } });
+      return { ok: true, changed: true, orders: 0, label };
+    }
     if (r.type === "listing_seo" || r.type === "search_seo") {
       const payload = JSON.parse(file.toString("utf8"));
       // An Instamart stock check carries the dark store that served each area in its own payload.
@@ -138,13 +148,13 @@ async function storeReport(ctx: ChannelCtx, r: FetchedReport, trigger: SyncTrigg
 export async function importReports(ctx: ChannelCtx, reports: FetchedReport[], trigger: SyncTrigger, searchFacilityId: number | null = null, adsPlatformId: number | null = null) {
   // Seller: catalog → inventory → sales. Ads: account (city names) → campaigns → daily → keywords.
   // SEO after sales/catalog: search SEO reads the listing snapshot (city coverage) at query time.
-  const SEO_RANK: Partial<Record<FetchedReport["type"], number>> = { product_listing: 0, stock_on_hand: 1, listing_seo: 3, search_seo: 4 };
+  const SEO_RANK: Partial<Record<FetchedReport["type"], number>> = { product_listing: 0, instamart_catalog: 0, stock_on_hand: 1, listing_seo: 3, search_seo: 4 };
   const rank = (t: FetchedReport["type"]) => isAdReport(t) ? 10 + AD_REPORT_TYPES.indexOf(t) : SEO_RANK[t] ?? 2;
   const ordered = [...reports].sort((a, b) => rank(a.type) - rank(b.type));
   const results = [];
   for (const r of ordered) results.push(await storeReport(ctx, r, trigger, searchFacilityId, adsPlatformId));
   // Ad data has no sales rollup; only seller reports change AnalyticsDaily.
-  if (results.some((result, index) => result.changed && ["sales_summary", "instamart_sales", "product_listing", "stock_on_hand"].includes(ordered[index].type))) await aggregateBrand(ctx.orgId, ctx.brandId);
+  if (results.some((result, index) => result.changed && ["sales_summary", "instamart_sales", "product_listing", "instamart_catalog", "stock_on_hand"].includes(ordered[index].type))) await aggregateBrand(ctx.orgId, ctx.brandId);
   return results;
 }
 

@@ -61,7 +61,7 @@ export async function checkSession(id: bigint, platform: string): Promise<{ ok: 
 export const deleteProfile = (id: bigint) => call(`/profiles/${id}`, { method: "DELETE" }).then(json<{ deleted: boolean }>);
 
 export interface FetchedReport {
-  type: "sales_summary" | "product_listing" | "stock_on_hand" | "listing_seo" | "search_seo" | "location_analytics" | "ads_account" | "ads_campaigns" | "ads_daily" | "ads_keywords" | "ads_breakdown" | "sales_insights" | "instamart_sales" | "ads_bids" | "ads_campaign_action";
+  type: "sales_summary" | "product_listing" | "stock_on_hand" | "listing_seo" | "search_seo" | "location_analytics" | "ads_account" | "ads_campaigns" | "ads_daily" | "ads_keywords" | "ads_breakdown" | "sales_insights" | "instamart_sales" | "instamart_catalog" | "ads_bids" | "ads_campaign_action";
   range: string | null;
   status: "ok" | "failed";
   fileName?: string;

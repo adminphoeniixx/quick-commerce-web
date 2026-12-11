@@ -30,6 +30,10 @@ SALES_REPORTS = PORTAL + "/instamart/sales"
 ADS_HOME = PORTAL + "/instamart/advertisement"
 IST = timezone(timedelta(hours=5, minutes=30))
 SALES_INSIGHTS = PORTAL + "/instamart/sales-insights"
+CATALOG = PORTAL + "/im-catalog"
+CATALOG_IMAGE = "https://instamart-media-assets.swiggy.com/swiggy/image/upload/fl_lossy,f_auto,q_auto,w_300/"  # 300 px, ~30 KB
+CATALOG_MAX_DETAILS = 300  # attribute pages opened per sync (one page load each)
+CATALOG_GAP_MS = 1500
 SALES_MAX_DAYS, ADS_DAILY_MAX_DAYS, ADS_SUMMARY_MAX_DAYS, ADS_QUERY_MAX_DAYS = 31, 90, 365, 31
 # Breakdown reports: report type -> (dimension in QCP, max days per report).
 BREAKDOWNS = {
@@ -288,6 +292,51 @@ class Portal:
         return await r.body()
 
 
+    async def catalog(self, max_details: int = CATALOG_MAX_DETAILS) -> dict:
+        """Read My Catalog the way its pages do: the list page's own list_spins / get_spin_metrics
+        replies, then each product's attribute page (get_spin_details). Read-only: the attribute page
+        is an edit form, but nothing on it is clicked or submitted.
+        -> {"spins": [...], "total": n, "metrics": {...}, "details": {spinId: {...}}}"""
+        got: dict = {}
+
+        async def on_resp(r):
+            name = r.url.rsplit("/", 1)[-1].split("?", 1)[0]
+            if "brand-portal-service" in r.url and name in ("list_spins", "get_spin_metrics", "get_spin_details") and r.status == 200:
+                try:
+                    got.setdefault(name, []).append(await r.json())
+                except Exception:  # noqa: BLE001 - a reply that is not JSON is skipped
+                    pass
+
+        page = await self._fresh()
+        page.on("response", on_resp)
+        try:
+            await page.goto(CATALOG, wait_until="domcontentloaded", timeout=60000)
+            await ensure_logged_in(page)
+            for _ in range(80):  # up to 20 s for the list
+                if got.get("list_spins"):
+                    break
+                await page.wait_for_timeout(250)
+            if not got.get("list_spins"):
+                raise InstamartError("api_error", "My Catalog sent no product list (the page may have changed)")
+            first = got["list_spins"][0]
+            spins = [s for reply in got["list_spins"] for s in reply.get("spins", [])]
+            spins = list({s["id"]: s for s in spins}.values())
+            details: dict = {}
+            for s in spins[:max_details]:
+                before = len(got.get("get_spin_details", []))
+                await page.goto(f"{CATALOG}/spin/{s['id']}/edit-attributes", wait_until="domcontentloaded", timeout=60000)
+                for _ in range(60):  # up to 15 s per product
+                    if len(got.get("get_spin_details", [])) > before:
+                        details[s["id"]] = got["get_spin_details"][-1]
+                        break
+                    await page.wait_for_timeout(250)
+                await page.wait_for_timeout(CATALOG_GAP_MS)
+        finally:
+            page.remove_listener("response", on_resp)
+        metrics = {m.get("metricName"): (m.get("metricValue") or {}).get("stringValue") for reply in got.get("get_spin_metrics", []) for m in reply.get("metricsResults", [])}
+        self.log.append({"catalog": len(spins), "total": first.get("totalSpinsCount"), "details": len(details), "more": bool(first.get("nextPageToken"))})
+        return {"spins": spins, "total": first.get("totalSpinsCount"), "metrics": metrics, "details": details}
+
     async def sales_insights(self, queries: list[dict]) -> list[dict]:
         """Run Sales Dashboard queries through the dashboard's own requests.
 
@@ -531,3 +580,65 @@ def insights_payload(replies: list[dict], start: date, end: date) -> dict:
                             **({"uom": meta.get("uom"), "mrp": opt_num(meta.get("mrp"))} if rep["dimension"] == "product" else {}),
                             **_metrics(row)})
     return {"from": start.isoformat(), "to": end.isoformat(), "rows": out}
+
+
+# ── My Catalog → QCP catalog payload (lib/channels/ingest.ts ingestCatalog shape) ──────────────
+
+def _attr_value(v: dict | None):
+    """First value of a SPIN attribute, whatever its type (string / number / bool / list)."""
+    if not isinstance(v, dict):
+        return None
+    for key, inner in v.items():
+        if key in ("attributeName", "entityType") or not isinstance(inner, dict):
+            continue
+        vals = inner.get("attributeValues")
+        if isinstance(vals, list) and vals:
+            return ", ".join(str(x) for x in vals if x not in (None, ""))
+        for k in ("value", "stringValue", "numberValue", "boolValue"):
+            if inner.get(k) not in (None, ""):
+                return str(inner[k])
+    return None
+
+
+def _image_url(spin: dict) -> str | None:
+    imgs = spin.get("images") or {}
+    first = imgs.get("primaryImage") or next(iter(imgs.get("secondaryImages") or []), None)
+    return CATALOG_IMAGE + first["id"] if first and first.get("id") else None
+
+
+def catalog_payload(raw: dict) -> dict:
+    """spins + their attribute pages -> {"products": [CatalogProduct + imageUrl, spinId, health]}."""
+    out = []
+    for s in raw.get("spins", []):
+        item = str(s.get("itemCode") or "").strip()
+        if not item:
+            continue
+        attrs: dict = {}
+        det = (raw.get("details") or {}).get(s["id"]) or {}
+        for grp in ("mandatoryAttributes", "nonMandatoryAttributes"):
+            for a in det.get(grp) or []:
+                label = ((a.get("attribute") or {}).get("displayName") or "").strip()
+                val = _attr_value(a.get("attributeValue"))
+                if label and val not in (None, ""):
+                    attrs[label] = val
+        cat = s.get("categoryPath") or {}
+        path = [cat.get(k) for k in ("l1Category", "l2Category", "l3Category", "l4Category") if cat.get(k)]
+        health = (s.get("spinHealthMetrics") or {}).get("attributesFillRate")
+        uom = " ".join(str(x) for x in (s.get("quantity"), s.get("unitOfMeasure")) if x)
+        mrp = opt_num(attrs.get("MRP"))
+        details = [
+            {"group": "Instamart catalog", "fields": [
+                {"label": "SPIN ID", "value": s["id"]}, {"label": "Item code", "value": item},
+                {"label": "Category", "value": " › ".join(path) or None},
+                {"label": "Catalog health score", "value": f"{health}%" if health is not None else None},
+                {"label": "Last updated on Instamart", "value": det.get("lastUpdatedAt")},
+            ]},
+            {"group": "Attributes", "fields": [{"label": k, "value": v} for k, v in attrs.items()]},
+        ]
+        out.append({
+            "itemId": item, "productId": s["id"], "name": s.get("productName") or item,
+            "brandName": attrs.get("Brand"), "uom": uom or None, "mrp": mrp,
+            "businessCategory": path[-1] if path else None, "hsn": attrs.get("hsn_code") or attrs.get("HSN Code"),
+            "imageUrl": _image_url(s), "health": health, "details": details,
+        })
+    return {"products": out, "total": raw.get("total"), "averageHealth": opt_num((raw.get("metrics") or {}).get("average_spin_attribute_fill_score"))}
