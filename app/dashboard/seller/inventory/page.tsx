@@ -30,7 +30,7 @@ function cover(days: number | null) {
 
 function InventoryView(props: { brandId: string; platform: string; meta: SellerMeta; version: number }) {
   // Instamart exports no stock on hand: show the customer-site stock check per dark store instead.
-  if (props.platform === "instamart") return <InstamartStock />;
+  if (props.platform === "instamart") return <InstamartStock brandId={props.brandId} version={props.version} />;
   return <StockOnHand {...props} />;
 }
 
