@@ -88,8 +88,13 @@ async function storeReport(ctx: ChannelCtx, r: FetchedReport, trigger: SyncTrigg
     }
     if (r.type === "instamart_catalog") {
       // Instamart My Catalog: same catalog rows as a Blinkit product listing, plus each product's image.
-      const payload = JSON.parse(file.toString("utf8")) as { products: (CatalogProduct & { imageUrl?: string | null })[] };
-      const n = await ingestCatalog(ctx, payload.products);
+      const payload = JSON.parse(file.toString("utf8")) as { products: (CatalogProduct & { imageUrl?: string | null; partial?: boolean })[] };
+      // A product whose attribute page did not load must not wipe the attributes saved earlier.
+      const partial = payload.products.filter((p) => p.partial).map((p) => p.itemId);
+      const known = new Set(partial.length ? (await prisma.channelProduct.findMany({
+        where: { brandId: ctx.brandId, platformId: ctx.platformId, itemId: { in: partial } }, select: { itemId: true },
+      })).map((p) => p.itemId) : []);
+      const n = await ingestCatalog(ctx, payload.products.filter((p) => !known.has(p.itemId)));
       for (const p of payload.products) {
         if (p.imageUrl) await prisma.sku.updateMany({ where: { brandId: ctx.brandId, skuCode: p.itemId }, data: { imageUrl: p.imageUrl } });
       }

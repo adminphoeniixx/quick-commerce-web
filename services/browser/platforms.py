@@ -435,7 +435,9 @@ class Instamart(Platform):
                     await fn()
                     failed.pop(key, None)
                     break
-                except im.InstamartError as e:
+                except Exception as e:  # also a page that hangs: the other reports are still requested
+                    if not isinstance(e, im.InstamartError):
+                        e = im.InstamartError("api_error", f"The portal page did not respond: {str(e).split('Call log:')[0].strip()[:200]}")
                     failed[key] = e
                     if "429" not in str(e) or attempt == 3:
                         break

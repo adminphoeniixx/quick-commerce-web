@@ -418,6 +418,8 @@ async def run_sync_job(cid: str, platform: Platform, body: "SyncBody", job: dict
             st.update(status="failed", code=e.code, error=str(e))
             if e.code in FATAL:
                 raise
+        except Exception as e:  # a page that hangs or breaks fails its own step; the other reports are kept
+            st.update(status="failed", code="internal", error=str(e).split("Call log:")[0].strip()[:300])
         finally:
             st["finishedAt"] = time.time()
 

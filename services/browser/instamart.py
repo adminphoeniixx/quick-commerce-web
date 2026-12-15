@@ -302,6 +302,24 @@ class Portal:
         return await r.body()
 
 
+    async def _open_until(self, url: str, ready, wait_s: int) -> bool:
+        """Open a portal page and wait until `ready()`. Waits for the page's data, not for its load
+        event, and opens it again (3 times in all) when it hangs."""
+        for attempt in range(3):
+            try:
+                await self.page.goto(url, wait_until="commit", timeout=30000)
+            except Exception as e:  # noqa: BLE001 - tried again, and logged
+                self.log.append({"page_error": url, "try": attempt + 1, "error": str(e)[:120]})
+                await self.page.wait_for_timeout(3000)
+                continue
+            for i in range(wait_s * 4):
+                if ready():
+                    return True
+                if i == 20:  # 5 s without data: a logged-out or block page never sends any
+                    await ensure_logged_in(self.page)
+                await self.page.wait_for_timeout(250)
+        return False
+
     async def catalog(self, max_details: int = CATALOG_MAX_DETAILS) -> dict:
         """Read My Catalog the way its pages do: the list page's own list_spins / get_spin_metrics
         replies, then each product's attribute page (get_spin_details). Read-only: the attribute page
@@ -320,26 +338,22 @@ class Portal:
         page = await self._fresh()
         page.on("response", on_resp)
         try:
-            await page.goto(CATALOG, wait_until="domcontentloaded", timeout=60000)
-            await ensure_logged_in(page)
-            for _ in range(80):  # up to 20 s for the list
-                if got.get("list_spins"):
-                    break
-                await page.wait_for_timeout(250)
-            if not got.get("list_spins"):
-                raise InstamartError("api_error", "My Catalog sent no product list (the page may have changed)")
+            if not await self._open_until(CATALOG, lambda: got.get("list_spins"), 25):
+                raise InstamartError("api_error", "My Catalog did not load after 3 tries. Sync again later.")
+            await page.wait_for_timeout(1500)  # the health score comes in its own reply
             first = got["list_spins"][0]
             spins = [s for reply in got["list_spins"] for s in reply.get("spins", [])]
             spins = list({s["id"]: s for s in spins}.values())
             details: dict = {}
+            misses = 0  # products in a row without a reply
             for s in spins[:max_details]:
-                before = len(got.get("get_spin_details", []))
-                await page.goto(f"{CATALOG}/spin/{s['id']}/edit-attributes", wait_until="domcontentloaded", timeout=60000)
-                for _ in range(60):  # up to 15 s per product
-                    if len(got.get("get_spin_details", [])) > before:
-                        details[s["id"]] = got["get_spin_details"][-1]
+                find = lambda sid=s["id"]: next((d for d in got.get("get_spin_details", []) if d.get("spinId") == sid), None)
+                if await self._open_until(f"{CATALOG}/spin/{s['id']}/edit-attributes", find, 15):
+                    details[s["id"]], misses = find(), 0
+                else:
+                    misses += 1
+                    if misses == 3:  # the portal stopped answering: keep what is here
                         break
-                    await page.wait_for_timeout(250)
                 await page.wait_for_timeout(CATALOG_GAP_MS)
         finally:
             page.remove_listener("response", on_resp)
@@ -666,5 +680,6 @@ def catalog_payload(raw: dict) -> dict:
             "brandName": attrs.get("Brand"), "uom": uom or None, "mrp": mrp,
             "businessCategory": path[-1] if path else None, "hsn": attrs.get("hsn_code") or attrs.get("HSN Code"),
             "imageUrl": _image_url(s), "health": health, "details": details,
+            "partial": not det,  # its attribute page did not load: QCP keeps the attributes it has
         })
     return {"products": out, "total": raw.get("total"), "averageHealth": opt_num((raw.get("metrics") or {}).get("average_spin_attribute_fill_score"))}
