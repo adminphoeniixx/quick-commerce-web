@@ -106,13 +106,13 @@ export function AdsShell({ title, subtitle, children, dated = true, allowEmpty =
         <select aria-label="Brand" className={field} style={fieldStyle} value={brandId} onChange={(e) => { setBrandId(e.target.value); localStorage.setItem("qcp-seller-brand", e.target.value); }}>
           {brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
         </select>
-        {instamart ? null : c?.status === "CONNECTED" ? (
+        {instamart && (!meta || c?.status === "CONNECTED") ? null : c?.status === "CONNECTED" ? (
           <button onClick={syncNow} disabled={syncing} className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-[13px] font-semibold" style={{ background: "var(--accent)", color: "var(--plane)" }}>
             {syncing ? <Loader2 size={15} className="animate-spin" /> : <RefreshCw size={15} />}{syncing ? "Syncing…" : "Sync now"}
           </button>
         ) : (
           <Link href="/dashboard/connections" className="rounded-lg px-4 py-2 text-[13px] font-semibold" style={{ background: "var(--accent)", color: "var(--plane)" }}>
-            {c?.status === "ERROR" ? "Reconnect Blinkit Ads" : "Connect Blinkit Ads"}
+            {c?.status === "ERROR" ? "Reconnect" : "Connect"} {instamart ? "Instamart" : "Blinkit Ads"}
           </Link>
         )}
       </>} />
@@ -120,7 +120,7 @@ export function AdsShell({ title, subtitle, children, dated = true, allowEmpty =
         {a && <span className="inline-flex items-center gap-1.5 font-semibold" style={{ color: "var(--ink)" }}><Wallet size={14} />Ads wallet {inr(a.walletBalance)}{a.creditBalance ? ` · credit ${inr(a.creditBalance)}` : ""}</span>}
         {a?.advertiserName && <span>{a.advertiserName}</span>}
         {meta && <span>{meta.campaigns.active} active of {meta.campaigns.total} campaigns</span>}
-        <span>{instamart ? (meta?.from ? "Imported from the Instamart Brand Portal by the local agent (instamart_sync)" : "No Instamart Ads data yet: run instamart_sync from the local agent") : c?.status === "CONNECTED" ? `Connected · last sync ${c.lastVerifiedAt ? new Date(c.lastVerifiedAt).toLocaleString() : "pending"}` : c?.status === "ERROR" ? (c.lastError ?? "Needs reconnect") : meta?.from ? "Imported by the local agent (blinkit_ads_sync) · connect Blinkit Ads for one-click Sync now" : "Blinkit Ads is not connected for this brand."}</span>
+        <span>{instamart ? (c?.status === "ERROR" ? (c.lastError ?? "Needs reconnect") : meta?.from ? "From the Instamart Brand Portal" : "No Instamart Ads data yet: connect Instamart and sync") : c?.status === "CONNECTED" ? `Connected · last sync ${c.lastVerifiedAt ? new Date(c.lastVerifiedAt).toLocaleString() : "pending"}` : c?.status === "ERROR" ? (c.lastError ?? "Needs reconnect") : meta?.from ? "Imported by the local agent (blinkit_ads_sync) · connect Blinkit Ads for one-click Sync now" : "Blinkit Ads is not connected for this brand."}</span>
         {meta?.from && <span>data {meta.from} – {meta.to}</span>}
       </div>
       {syncing && c && (
@@ -141,12 +141,28 @@ export function AdsShell({ title, subtitle, children, dated = true, allowEmpty =
       <div className="mt-5">
         {blocked ? <Empty text="This page is for Blinkit Ads only. Instamart Ads has Overview, Campaigns, Keywords and Account & insights." />
           : !brandId || !meta || !dates ? <p className="py-10 text-center text-sm" style={{ color: "var(--muted)" }}>Loading…</p>
-          : !allowEmpty && !meta.from && !meta.account ? <Empty text={instamart ? "No Instamart Ads data yet. Log in to partner.instamart.in in the agent Chrome and run instamart_sync." : "No Blinkit Ads data yet. Connect Blinkit Ads under Connections (log in with the sign-in link Blinkit emails you), then press Sync now."} />
+          : !allowEmpty && !meta.from && !meta.account ? <Empty text={instamart ? "No Instamart Ads data yet. Connect Instamart under Connections, then press Sync now there." : "No Blinkit Ads data yet. Connect Blinkit Ads under Connections (log in with the sign-in link Blinkit emails you), then press Sync now."} />
           : children({ brandId, meta, version, dates, query, platform })}
       </div>
     </div>
   );
 }
+
+/** Why campaigns cannot be created or edited right now (null when they can). */
+export function CampaignEditNotice({ platform, meta }: { platform: AdsPlatform; meta: AdsMeta }) {
+  if (platform === "instamart-ads") return (
+    <p className="rounded-xl border px-4 py-3 text-sm" style={{ borderColor: "var(--border)", background: "var(--surface)" }}>
+      Instamart campaigns are view-only in QCP for now. Create or edit them on <a href="https://partner.instamart.in/instamart/advertisement" target="_blank" rel="noreferrer" className="font-semibold underline">partner.instamart.in</a>; changes show here after the next sync.
+    </p>);
+  if (meta.connection?.status === "CONNECTED") return null;
+  return (
+    <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm" style={{ borderColor: "var(--crit)", background: "var(--surface)" }}>
+      <span><b>{meta.connection ? "Blinkit Ads login has expired." : "Blinkit Ads is not connected."}</b> Campaigns cannot be created or edited until you {meta.connection ? "log in again" : "connect it"}.</span>
+      <Link href="/dashboard/connections" className="rounded-lg px-3 py-1.5 text-xs font-semibold" style={{ background: "var(--accent)", color: "var(--plane)" }}>{meta.connection ? "Reconnect" : "Connect"}</Link>
+    </div>);
+}
+
+export const canEditCampaigns = (platform: AdsPlatform, meta: AdsMeta) => platform === "blinkit-ads" && meta.connection?.status === "CONNECTED";
 
 export function Kpi({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (

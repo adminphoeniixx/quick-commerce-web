@@ -60,7 +60,8 @@ export async function adsMeta(s: AdsScope) {
     }),
     prisma.adCampaign.groupBy({ by: ["status"], where: { brandId: s.brandId, platformId: s.platformId }, _count: true }),
     prisma.platformConnection.findUnique({
-      where: { brandId_platformId: { brandId: s.brandId, platformId: s.platformId } },
+      // Instamart has one login for sales and ads, saved under the seller platform.
+      where: { brandId_platformId: { brandId: s.brandId, platformId: s.platform === "instamart-ads" && s.sellerPlatformId ? s.sellerPlatformId : s.platformId } },
       select: { id: true, status: true, lastVerifiedAt: true, lastError: true },
     }),
   ]);

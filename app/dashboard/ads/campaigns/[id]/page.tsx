@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { AdsShell, type Metrics, Kpi, inr, roasText, pctText, StatusPill, TYPE_LABEL, type AdsCtx } from "@/components/ads/AdsShell";
+import { AdsShell, type Metrics, Kpi, inr, roasText, pctText, StatusPill, TYPE_LABEL, CampaignEditNotice, canEditCampaigns, type AdsCtx } from "@/components/ads/AdsShell";
 import { AdsTrend } from "@/components/ads/AdsTrend";
 import { Card } from "@/components/Card";
 import { apiGet, ApiError } from "@/lib/client/api";
@@ -19,7 +19,7 @@ interface Detail {
   seller: { gmv: number; units: number; tacos: number | null };
 }
 
-function CampaignView({ query, version }: AdsCtx) {
+function CampaignView({ query, version, platform, meta }: AdsCtx) {
   const { id } = useParams<{ id: string }>();
   const [d, setD] = useState<Detail | null>(null);
   const [error, setError] = useState("");
@@ -30,7 +30,8 @@ function CampaignView({ query, version }: AdsCtx) {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3"><Link href="/dashboard/ads/campaigns" className="text-xs font-semibold" style={{ color: "var(--accent)" }}>← Campaigns</Link>
-        <h2 className="text-lg font-bold">{c.name}</h2><StatusPill status={c.status} /><span className="mr-auto text-xs" style={{ color: "var(--muted)" }}>{TYPE_LABEL[c.type] ?? c.type} · {c.objective?.toLowerCase()} · #{c.campaignId}</span><CampaignActions campaign={c} query={query} /></div>
+        <h2 className="text-lg font-bold">{c.name}</h2><StatusPill status={c.status} /><span className="mr-auto text-xs" style={{ color: "var(--muted)" }}>{TYPE_LABEL[c.type] ?? c.type} · {c.objective?.toLowerCase()} · #{c.campaignId}</span>{canEditCampaigns(platform, meta) && <CampaignActions campaign={c} query={query} />}</div>
+      <CampaignEditNotice platform={platform} meta={meta} />
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-8">
         <Kpi label="Spend" value={inr(k.spend)} sub={`CPM ${inr(k.cpm)}`} />
         <Kpi label="Sales" value={inr(k.sales)} sub={`direct ${inr(k.directSales)}`} />

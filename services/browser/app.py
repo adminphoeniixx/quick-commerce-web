@@ -91,11 +91,14 @@ async def open_context(cid: str, platform: Platform) -> tuple[BrowserContext, Pa
             main_nav = request.is_navigation_request() and request.frame == request.frame.page.main_frame
         except Exception:
             main_nav = False
-        if main_nav and not platform.host_allowed(request.url):
-            # 204 keeps the current page instead of showing "This site can't be reached".
-            await route.fulfill(status=204, body="")
-        else:
-            await route.continue_()
+        try:
+            if main_nav and not platform.host_allowed(request.url):
+                # 204 keeps the current page instead of showing "This site can't be reached".
+                await route.fulfill(status=204, body="")
+            else:
+                await route.continue_()
+        except Exception:
+            pass  # the page moved on or closed while the request waited: nothing left to answer
 
     await ctx.route("**/*", guard)
     page = ctx.pages[0] if ctx.pages else await ctx.new_page()
@@ -106,6 +109,16 @@ async def open_context(cid: str, platform: Platform) -> tuple[BrowserContext, Pa
 
     ctx.on("page", on_page)
     return ctx, page
+
+
+async def close_quietly(ctx: BrowserContext) -> None:
+    """Close a sync's browser. An error here must not discard reports that are already downloaded."""
+    for _ in range(2):  # an earlier background error can surface at the first call instead of closing
+        try:
+            await ctx.close()
+            return
+        except Exception as e:
+            print(f"browser close failed: {str(e)[:300]}", flush=True)
 
 
 async def close_live(cid: str) -> None:
@@ -429,7 +442,7 @@ async def run_sync_job(cid: str, platform: Platform, body: "SyncBody", job: dict
                     job.update(status="done", activity=f"Downloaded {ok} of {len(job['steps'])} reports. Saving to QCP…")
                 finally:
                     job.pop("page", None)
-                    await ctx.close()
+                    await close_quietly(ctx)
     except SyncError as e:
         job.update(status="error", error={"code": e.code, "message": str(e)}, activity=str(e))
     except Exception as e:  # unexpected: surface it instead of hanging the caller

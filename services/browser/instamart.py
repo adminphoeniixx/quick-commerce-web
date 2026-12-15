@@ -109,6 +109,16 @@ async def ensure_logged_in(page) -> None:
         raise InstamartError("blocked", "The Instamart portal returned a block page")
 
 
+async def settle_route(action) -> None:
+    """Finish an intercepted request, ignoring a route that is already gone (page left, tab closed).
+    An error raised in a route handler would otherwise surface at the next Playwright call, such as
+    closing the browser, and fail a sync whose reports were all downloaded."""
+    try:
+        await action
+    except Exception:  # noqa: BLE001 - nothing is left to answer
+        pass
+
+
 class Portal:
     """Drives report generation in one logged-in portal tab. Keeps a log of what it did."""
 
@@ -209,7 +219,7 @@ class Portal:
                 created.append({"status": resp.status, "json": json.loads(await resp.text())})
             except Exception:
                 created.append({"status": resp.status, "json": None})
-            await r.fulfill(response=resp)
+            await settle_route(r.fulfill(response=resp))
 
         await self._fresh()
         await self.page.route(pattern, route)
@@ -346,12 +356,21 @@ class Portal:
         queries: {"key", "dimension" (INSIGHT_DIMS key), "from", "to"} -> [{**query, "rows"}]."""
         todo = [dict(q, offset=0) for q in queries]
         done: dict = {}
+        in_flight = 0  # queries sent whose reply is not in yet
 
         async def route(r):
+            nonlocal in_flight
             if not todo:
-                await r.continue_()
+                await settle_route(r.continue_())
                 return
             q = todo.pop(0)
+            in_flight += 1
+            try:
+                await answer(r, q)
+            finally:
+                in_flight -= 1
+
+        async def answer(r, q):
             try:
                 body = json.loads(r.request.post_data_buffer.decode())
                 m = body["salesMetricsQuery"]
@@ -368,7 +387,7 @@ class Portal:
                 text = await resp.text()
             except Exception as e:  # noqa: BLE001 - reported once the page loads stop
                 raise_later.append(InstamartError("api_error", f"Sales dashboard query failed: {str(e)[:200]}"))
-                await r.abort()
+                await settle_route(r.abort())
                 return
             if resp.status != 200:
                 self.log.append({"insights_error": q["key"], "status": resp.status, "reply": text[:200]})
@@ -379,7 +398,7 @@ class Portal:
                 nxt = reply.get("nextOffset")
                 if nxt and str(nxt) != str(q["offset"]):
                     todo.insert(0, dict(q, offset=int(nxt)))
-            await r.fulfill(response=resp)
+            await settle_route(r.fulfill(response=resp))
 
         raise_later: list = []
         await self._fresh()
@@ -393,16 +412,23 @@ class Portal:
                 await ensure_logged_in(self.page)
                 for _ in range(60):  # up to 15 s for the dashboard's requests
                     await self.page.wait_for_timeout(250)
-                    if not todo or raise_later:
+                    if (not todo and not in_flight) or raise_later:
                         break
+                # Leaving the page drops requests still waiting for a reply, and a reply can add a
+                # further page of rows to `todo`: let them finish first (up to 30 s more).
+                for _ in range(120):
+                    if not in_flight:
+                        break
+                    await self.page.wait_for_timeout(250)
                 if len(todo) == before and not raise_later:
                     raise InstamartError("api_error", "The sales dashboard sent no data requests (the page may have changed)")
         finally:
             await self.page.unroute("**/api/v1/sales/metric")
         if raise_later:
             raise raise_later[0]
-        if todo:
-            raise InstamartError("timeout", f"Sales dashboard queries left after {INSIGHT_MAX_LOADS} page loads: {len(todo)}")
+        missing = [q["key"] for q in queries if q["key"] not in done]
+        if todo or missing:
+            raise InstamartError("timeout", f"Sales dashboard queries left after {INSIGHT_MAX_LOADS} page loads: {len(todo) or len(missing)}")
         self.log.append({"insights": len(queries), "replies": len(done)})
         return [done[q["key"]] for q in queries if q["key"] in done]
 
