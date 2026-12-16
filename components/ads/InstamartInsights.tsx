@@ -59,7 +59,7 @@ export function InstamartInsights({ brandId, version }: AdsCtx) {
       <Card title="Products and cities" subtitle="Instamart Sales Dashboard totals for one 7-day window (the portal does not split days by product or city)"
         right={<select className={field} style={fieldStyle} value={win || (s.window ? `${s.window.from}..${s.window.to}` : "")} onChange={(e) => setWin(e.target.value)} aria-label="Window">
           {s.windows.map((w) => <option key={label(w)} value={`${w.from}..${w.to}`}>{label(w)}</option>)}</select>}>
-        {!s.window ? <p className="py-4 text-center text-xs" style={{ color: "var(--muted)" }}>No product or city data yet: run instamart_sync.</p> :
+        {!s.window ? <p className="py-4 text-center text-xs" style={{ color: "var(--muted)" }}>No product or city data yet. Press Sync now.</p> :
           <div className="mt-2 grid gap-4 lg:grid-cols-2">{([["Product", s.products], ["City", s.cities]] as const).map(([name, rows]) => (
             <div key={name} className="overflow-x-auto"><table className="w-full min-w-[520px] text-[12px]">
               <thead><tr style={{ color: "var(--muted)" }}>{th(name, true)}{["Sales", "Units", "Orders", "SOV", "MS", "CTR", "CVR"].map((h) => th(h))}</tr></thead>
@@ -76,7 +76,7 @@ export function InstamartInsights({ brandId, version }: AdsCtx) {
           <select className={field} style={fieldStyle} value={period || (b.period ? `${b.period.from}..${b.period.to}` : "")} onChange={(e) => setPeriod(e.target.value)} aria-label="Period">
             {b.periods.map((p) => <option key={label(p)} value={`${p.from}..${p.to}`}>{label(p)}</option>)}</select>
         </div>}>
-        {!b.period ? <p className="py-4 text-center text-xs" style={{ color: "var(--muted)" }}>No breakdown synced yet: run instamart_sync.</p> :
+        {!b.period ? <p className="py-4 text-center text-xs" style={{ color: "var(--muted)" }}>No ad activity in the synced periods yet. Press Sync now.</p> :
           <div className="mt-2 overflow-x-auto"><table className="w-full min-w-[900px] text-[12px]">
             <thead><tr style={{ color: "var(--muted)" }}>{th(dim === "keyword" ? "Keyword / placement" : dim === "product" ? "Product" : "City", true)}{dim === "keyword" && th("Match", true)}
               {["Impressions", "Clicks", "CTR", "Spend", "CPM", "ATC", "Sales", "ROAS", "Ad rank"].map((h) => th(h))}{th("Campaigns", true)}</tr></thead>

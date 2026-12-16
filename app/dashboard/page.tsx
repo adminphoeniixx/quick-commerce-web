@@ -125,9 +125,9 @@ export default function DashboardPage() {
 
           <KpiGrid overview={overview} trend={trend} loading={loading} />
 
-          {activeParams.from && activeParams.to && (channel === "ALL" || channel === "blinkit") && (
-            <div className="mt-3"><AdsSummary brandId={brandId || null} from={activeParams.from} to={activeParams.to} /></div>
-          )}
+          {activeParams.from && activeParams.to && (["blinkit", "instamart"] as const).filter((p) => channel === "ALL" || channel === p).map((p) => (
+            <div key={p} className="mt-3"><AdsSummary platform={p} brandId={brandId || null} from={activeParams.from!} to={activeParams.to!} /></div>
+          ))}
 
           <div className="mt-5 grid grid-cols-1 gap-3 lg:grid-cols-[1.55fr_1fr]">
             <SalesTrend series={trend} channel={channel} total={overview?.gmv ?? 0} />

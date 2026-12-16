@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { AdsShell, type Metrics, Kpi, inr, sellerName, adsColor, roasText, pctText, StatusPill, TYPE_LABEL, CampaignEditNotice, canEditCampaigns, type AdsCtx } from "@/components/ads/AdsShell";
 import { AdsTrend } from "@/components/ads/AdsTrend";
+import { KeywordBreakdown } from "@/components/ads/KeywordBreakdown";
 import { Card } from "@/components/Card";
 import { apiGet, ApiError } from "@/lib/client/api";
 import { fmtN } from "@/lib/format";
@@ -19,7 +20,7 @@ interface Detail {
   seller: { gmv: number; units: number; tacos: number | null };
 }
 
-function CampaignView({ query, version, platform, meta }: AdsCtx) {
+function CampaignView({ query, version, platform, meta, brandId }: AdsCtx) {
   const { id } = useParams<{ id: string }>();
   const [d, setD] = useState<Detail | null>(null);
   const [error, setError] = useState("");
@@ -40,18 +41,18 @@ function CampaignView({ query, version, platform, meta }: AdsCtx) {
         <Kpi label="ATC" value={fmtN(k.atc)} sub={`${inr(k.costPerAtc)} per ATC`} />
         <Kpi label="Units sold" value={fmtN(k.qty)} />
         <Kpi label="New users" value={fmtN(k.newUsers)} />
-        <Kpi label="TACoS on these products" value={pctText(d.seller.tacos)} sub={`${inr(d.seller.gmv)} ${seller} sales of advertised products`} />
+        <Kpi label={d.products.length ? "TACoS on these products" : "TACoS on all products"} value={pctText(d.seller.tacos)} sub={`${inr(d.seller.gmv)} ${seller} sales${d.products.length ? " of advertised products" : ", all products"}`} />
       </div>
       <AdsTrend data={d.trend} platformLabel={seller} color={adsColor(platform)} />
       <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
-        <Card title="Keyword & placement performance" subtitle="Search keywords, or recommendation placements; reports synced for the last 30 days">
+        {platform === "instamart-ads" ? <KeywordBreakdown brandId={brandId} version={version} campaignId={c.campaignId} /> : <Card title="Keyword & placement performance" subtitle="Search keywords, or recommendation placements; reports synced for the last 30 days">
           <div className="overflow-x-auto"><table className="w-full min-w-[640px] text-[12px]"><thead><tr style={{ color: "var(--muted)" }}>{["Keyword", "Impr.", "Spend", "CPM", "ATC", "Sales", "ROAS", "Avg slot"].map((h) => <th key={h} className={`py-1.5 font-medium ${h === "Keyword" ? "text-left" : "text-right"}`}>{h}</th>)}</tr></thead>
             <tbody>{d.keywords.map((x) => <tr key={x.keyword + x.matchType} className="border-t" style={{ borderColor: "var(--border)" }}>
               <td className="py-1.5">{x.keyword} <span className="text-[10px]" style={{ color: "var(--muted)" }}>{x.matchType?.replace("_", " ").toLowerCase()}</span></td>
               <td className="tnum text-right">{fmtN(x.impressions)}</td><td className="tnum text-right">{inr(x.spend)}</td><td className="tnum text-right">{inr(x.cpm)}</td><td className="tnum text-right">{fmtN(x.atc)}</td>
               <td className="tnum text-right">{inr(x.sales)}</td><td className="tnum text-right font-semibold">{roasText(x.roas)}</td><td className="tnum text-right">{x.position ?? "—"}</td></tr>)}</tbody></table></div>
           {!d.keywords.length && <p className="py-6 text-center text-xs" style={{ color: "var(--muted)" }}>No keyword data for this period.</p>}
-        </Card>
+        </Card>}
         <div className="space-y-4">
           <Card title="Settings">
             <dl className="grid grid-cols-2 gap-y-2 text-[12px]">
@@ -74,6 +75,7 @@ function CampaignView({ query, version, platform, meta }: AdsCtx) {
           <tbody>{d.products.map((p) => <tr key={p.productId} className="border-t" style={{ borderColor: "var(--border)" }}>
             <td className="py-1.5">{p.itemId ? <Link href={`/dashboard/seller/orders?itemId=${p.itemId}`} className="hover:underline">{p.name}</Link> : <span style={{ color: "var(--muted)" }}>Not in the synced seller catalog</span>}</td>
             <td className="tnum">{p.productId}</td><td className="tnum text-right">{inr(p.mrp)}</td><td className="tnum text-right">{inr(p.sellingPrice)}</td><td className="tnum text-right">{fmtN(p.sellerUnits)}</td><td className="tnum text-right">{inr(p.sellerGmv)}</td></tr>)}</tbody></table></div>
+      {!d.products.length && <p className="py-4 text-center text-xs" style={{ color: "var(--muted)" }}>{platform === "instamart-ads" ? "This campaign shows a brand banner: Instamart's report names no products for it." : "No products listed for this campaign."}</p>}
       </Card>
     </div>
   );

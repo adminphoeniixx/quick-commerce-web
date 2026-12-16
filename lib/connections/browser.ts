@@ -84,6 +84,8 @@ export interface SyncOptions {
   search?: { keywords: string[]; location: string; facilityId?: number };
   /** Instamart only: customer-site stock check in these delivery areas, nothing else. */
   areas?: { area: string; city: string }[];
+  /** Instamart only: past "from..to" windows of ad search queries and breakdowns to fetch as well. */
+  adsBackfill?: { queries: string[]; breakdowns: string[] };
   /** Blinkit Ads only: apply these approved keyword bid changes and do nothing else. */
   bids?: { id: string; campaign_id: number; keyword: string; match_type: string; from_cpm: number | null; to_cpm: number }[];
   /** Blinkit Ads only: one verified campaign mutation and no report sync. */
@@ -122,7 +124,7 @@ export async function fetchReports(id: bigint, platform: string, opts: SyncOptio
     platform, mode: opts.mode ?? "recent", ranges: opts.ranges, sales: opts.sales ?? true, catalog: opts.catalog ?? true,
     inventory: opts.inventory ?? opts.catalog ?? true, seo: opts.seo ?? true, locations: opts.locations ?? false,
     search: opts.search && { keywords: opts.search.keywords, location: opts.search.location }, bids: opts.bids,
-    campaign_action: opts.campaignAction, areas: opts.areas,
+    campaign_action: opts.campaignAction, areas: opts.areas, ads_backfill: opts.adsBackfill,
   }));
   const started = await start.json().catch(() => ({}));
   if (start.status === 409) return { ok: false, code: "busy", message: started.detail || "Connection is busy" };
@@ -130,7 +132,8 @@ export async function fetchReports(id: bigint, platform: string, opts: SyncOptio
   if (!start.ok) throw new Error(started.detail || `Browser service error ${start.status}`);
 
   // Location analytics walks every city and dark store (≈51 min live), so it gets a longer wait.
-  const minutes = opts.locations ? 120 : 45;
+  // Instamart history adds up to ~25 reports, each built by the portal.
+  const minutes = opts.locations || opts.adsBackfill ? 120 : 45;
   const deadline = Date.now() + minutes * 60_000;
   while (Date.now() < deadline) {
     await sleep(3000);

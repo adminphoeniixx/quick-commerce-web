@@ -118,7 +118,7 @@ export function AdsShell({ title, subtitle, children, dated = true, allowEmpty =
         <select aria-label="Brand" className={field} style={fieldStyle} value={brandId} onChange={(e) => { setBrandId(e.target.value); localStorage.setItem("qcp-seller-brand", e.target.value); }}>
           {brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
         </select>
-        {!supported || !meta || (instamart && (!meta || c?.status === "CONNECTED")) ? null : c?.status === "CONNECTED" ? (
+        {!supported || !meta ? null : c?.status === "CONNECTED" ? (
           <button onClick={syncNow} disabled={syncing} className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-[13px] font-semibold" style={{ background: "var(--accent)", color: "var(--plane)" }}>
             {syncing ? <Loader2 size={15} className="animate-spin" /> : <RefreshCw size={15} />}{syncing ? "Syncing…" : "Sync now"}
           </button>

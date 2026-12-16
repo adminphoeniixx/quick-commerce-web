@@ -18,14 +18,17 @@ export function periodParam(url: URL, name = "period"): { from: string; to: stri
   return from && to && ISO_DAY.test(from) && ISO_DAY.test(to) && from <= to ? { from, to } : null;
 }
 
-/** Ad breakdown for one synced period (newest by default), summed over the brand's campaigns. */
-export async function adBreakdown(s: AdsScope, dimension: BreakdownDimension, period: { from: string; to: string } | null) {
+/** Ad breakdown for one synced period, summed over the brand's campaigns or for one of them.
+ *  Default period: the newest one that overlaps `near`, else the newest. */
+export async function adBreakdown(s: AdsScope, dimension: BreakdownDimension, period: { from: string; to: string } | null, opts: { campaignId?: string; near?: Range } = {}) {
+  const one = opts.campaignId ? Prisma.sql`AND b."campaignId" = ${opts.campaignId}` : Prisma.empty;
   const periods = await prisma.$queryRaw<{ fromDate: Date; toDate: Date }[]>`
-    SELECT DISTINCT "fromDate", "toDate" FROM "AdBreakdownPeriod"
-    WHERE "brandId" = ${s.brandId} AND "platformId" = ${s.platformId} AND dimension = ${dimension}
+    SELECT DISTINCT "fromDate", "toDate" FROM "AdBreakdownPeriod" b
+    WHERE "brandId" = ${s.brandId} AND "platformId" = ${s.platformId} AND dimension = ${dimension} ${one}
     ORDER BY "toDate" DESC, "fromDate" DESC LIMIT 24`;
   const list = periods.map((p) => ({ from: iso(p.fromDate), to: iso(p.toDate) }));
-  const chosen = period && list.some((p) => p.from === period.from && p.to === period.to) ? period : list[0];
+  const chosen = period && list.some((p) => p.from === period.from && p.to === period.to) ? period
+    : list.find((p) => opts.near && p.from <= iso(opts.near.to) && p.to >= iso(opts.near.from)) ?? list[0];
   if (!chosen) return { periods: list, period: null, rows: [] };
   const rows = await prisma.$queryRaw<{ dimKey: string; label: string; matchType: string | null; adProperty: string | null; impressions: unknown; clicks: unknown; spend: unknown; atc: unknown; sales: unknown; conversions: unknown; adRank: unknown; campaigns: string[] }[]>`
     SELECT b."dimKey", MAX(b.label) AS label, MAX(b."matchType") AS "matchType", MAX(b."adProperty") AS "adProperty",
@@ -34,8 +37,8 @@ export async function adBreakdown(s: AdsScope, dimension: BreakdownDimension, pe
            ARRAY_AGG(DISTINCT COALESCE(c.name, b."campaignId")) AS campaigns
     FROM "AdBreakdownPeriod" b
     LEFT JOIN "AdCampaign" c ON c."brandId" = b."brandId" AND c."platformId" = b."platformId" AND c."campaignId" = b."campaignId"
-    WHERE b."brandId" = ${s.brandId} AND b."platformId" = ${s.platformId} AND b.dimension = ${dimension}
-      AND b."fromDate" = ${new Date(`${chosen.from}T00:00:00.000Z`)} AND b."toDate" = ${new Date(`${chosen.to}T00:00:00.000Z`)}
+    WHERE b."brandId" = ${s.brandId} AND b."platformId" = ${s.platformId} AND b.dimension = ${dimension} ${one}
+      AND b."fromDate" = ${chosen.from}::date AND b."toDate" = ${chosen.to}::date
     GROUP BY b."dimKey" ORDER BY spend DESC LIMIT 500`;
   return {
     periods: list, period: chosen,

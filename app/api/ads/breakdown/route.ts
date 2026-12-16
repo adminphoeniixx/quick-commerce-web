@@ -13,7 +13,7 @@ export const GET = handler(async (req) => {
   const dimension = scope.url.searchParams.get("dimension") ?? "keyword";
   if (!(BREAKDOWN_DIMENSIONS as readonly string[]).includes(dimension)) throw BadRequest("dimension must be keyword, product or city");
   const [breakdown, sales] = await Promise.all([
-    adBreakdown(scope, dimension as BreakdownDimension, periodParam(scope.url)),
+    adBreakdown(scope, dimension as BreakdownDimension, periodParam(scope.url), { campaignId: scope.url.searchParams.get("campaignId") ?? undefined }),
     salesInsights(scope.orgId, scope.brandId, dateRange(scope.url), periodParam(scope.url, "window")),
   ]);
   return ok({ breakdown, sales });

@@ -105,7 +105,7 @@ function SalesView({ brandId, platform, meta, version }: { brandId: string; plat
           <Kpi label="Avg discount vs MRP" value={k.discountPct != null ? `${k.discountPct.toFixed(1)}%` : "—"} comparison={k.discountPct != null ? pct(k.discountPct, comparison?.kpis.discountPct ?? undefined) : null} />
           <Kpi label="Tax collected" value={inr(k.tax)} comparison={pct(k.tax, comparison?.kpis.tax)} sub={k.notSoldLines ? `${fmtN(k.notSoldLines)} cancelled/returned lines (${inr(k.notSoldValue)}) excluded` : "no cancellations"} />
         </div>}
-        {platform === "blinkit" && <AdsSummary compact brandId={brandId} from={data.range.from} to={data.range.to} />}
+        {(platform === "blinkit" || platform === "instamart") && <AdsSummary compact platform={platform} brandId={brandId} from={data.range.from} to={data.range.to} />}
         <SalesTrend series={data.trend.map((t) => ({ date: t.date, [platform]: t.gmv }))} channel={platform as Channel} total={k.gmv} />
         <Card title="Sales by product" subtitle={data.source === "daily" ? "Daily product totals in the selected period" : "Delivered order lines in the selected period"}>
           <div className="overflow-x-auto">

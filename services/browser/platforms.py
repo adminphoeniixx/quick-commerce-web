@@ -424,6 +424,20 @@ class Instamart(Platform):
         for i, (a, b) in enumerate(im.windows(end - timedelta(days=89 if full else 13), end, im.ADS_QUERY_MAX_DAYS)):
             queries[f"qcp_query{i}_{stamp}"] = (im.SEARCH_QUERY_REPORT, a, b)
 
+        # Ads history that was never downloaded: one step per window, so a window the portal refuses
+        # fails alone and is asked again by the next sync.
+        history: dict = {}
+        backfill = getattr(body, "ads_backfill", None)
+        if backfill:
+            day = im.date.fromisoformat
+            for i, w in enumerate(backfill.queries):
+                a, b = map(day, w.split(".."))
+                history[f"qcp_hquery{i}_{stamp}"] = (im.SEARCH_QUERY_REPORT, a, b)
+            for i, w in enumerate(backfill.breakdowns):
+                a, b = map(day, w.split(".."))
+                for rtype in im.BREAKDOWNS:
+                    history[f"qcp_h{rtype.rsplit('_', 1)[-1].lower()}{i}_{stamp}"] = (rtype, a, b)
+
         requested: dict = {}
 
         failed: dict = {}  # report key -> InstamartError: a refused request fails only its own step
@@ -450,7 +464,7 @@ class Instamart(Platform):
                 for a, b in sales:
                     keys.append((a.isoformat(), b.isoformat()))
                     await ask(keys[-1], lambda a=a, b=b: portal.request_sales(a, b))
-                for name, (rtype, a, b) in {**ads, **queries}.items():
+                for name, (rtype, a, b) in {**ads, **queries, **history}.items():
                     await ask(name, lambda rtype=rtype, a=a, b=b, name=name: portal.request_ads(rtype, a, b, name))
                 return keys
             if "task" not in requested:
@@ -498,6 +512,16 @@ class Instamart(Platform):
                 return as_json("ads_breakdown", im.breakdown_payload(rows, im.BREAKDOWNS[rtype][0], a, b))
             return run
 
+        def history_step(name: str, rtype: str, a, b):
+            if rtype != im.SEARCH_QUERY_REPORT:
+                return ads_step(name, rtype, a, b)
+
+            async def run():
+                await request_all()
+                check(name)
+                return as_json("ads_keywords", im.search_queries_payload(im.csv_rows(await ad_file(name)), a, b))
+            return run
+
         async def queries_step():
             # One ads_keywords payload for the whole span: its import replaces every day it covers.
             await request_all()
@@ -520,6 +544,9 @@ class Instamart(Platform):
         plan += [(kind(rtype), f"{dim(rtype)}{a}..{b}", f"Ads {dim(rtype) or kind(rtype).removeprefix('ads_') + ' '}{a} to {b}", step(ads_step(name, rtype, a, b)))
                  for name, (rtype, a, b) in ads.items()]
         plan.append(("ads_keywords", None, "Ads search queries", step(queries_step)))
+        plan += [("ads_keywords", f"{a}..{b}", f"Ads search queries {a} to {b}", step(history_step(name, rtype, a, b))) if rtype == im.SEARCH_QUERY_REPORT
+                 else ("ads_breakdown", f"{dim(rtype)}{a}..{b}", f"Ads {dim(rtype)}{a} to {b}", step(history_step(name, rtype, a, b)))
+                 for name, (rtype, a, b) in history.items()]
         plan.append(("sales_insights", f"{i_from}..{end}", "Sales dashboard (SOV, market share, CTR, CVR)", step(insights_step)))
 
         async def catalog_step():

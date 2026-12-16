@@ -113,3 +113,59 @@ def test_insight_queries_and_payload():
     assert (t["fromDate"], t["toDate"], t["dimension"], t["dimKey"], t["sales"], t["ctr"], t["ctrBenchmark"], t["sov"]) == ("2026-11-30", "2026-11-30", "total", "all", 570.0, 0.59, 1.13, 0.0008)
     assert (c["dimKey"], c["label"], c["fromDate"], c["toDate"], c["sov"], c["cvr"]) == ("4", "Delhi", "2026-11-07", "2026-11-13", None, None)
     assert (pr["dimKey"], pr["label"], pr["uom"], pr["mrp"], pr["units"]) == ("GE6KOUGP4W", "FF Cheesecake Cup", "100 ml", 190.0, 3.0)
+
+
+def test_history_windows_become_their_own_steps(monkeypatch):
+    """ads_backfill adds one step per past window; a window the portal refuses fails alone."""
+    import asyncio
+    import json
+    from types import SimpleNamespace
+    import platforms
+
+    asked = []
+
+    class FakePortal:
+        def __init__(self, page):
+            pass
+
+        async def request_ads(self, rtype, a, b, name):
+            asked.append((rtype, a.isoformat(), b.isoformat()))
+            if (rtype, a.isoformat()) == (im.SEARCH_QUERY_REPORT, "2026-02-04"):
+                raise im.InstamartError("api_error", "Report request refused: HTTP 400")
+
+        async def wait_ads(self, names):
+            return {n: n for n in names}
+
+        async def download(self, url):
+            return b"METRICS_DATE,CAMPAIGN_ID,KEYWORD,MATCH_TYPE,SEARCH_QUERY,PRODUCT_NAME,TOTAL_IMPRESSIONS\n2026-01-20,c1,frozen fun,KEYWORD_MATCH_TYPE_EXACT,frozen fun,Cup,5\n"
+
+    class FakePage:
+        async def goto(self, *a, **k):
+            pass
+
+        async def wait_for_timeout(self, ms):
+            pass
+
+    async def logged_in(page, platform):
+        pass
+
+    monkeypatch.setattr(im, "Portal", FakePortal)
+    monkeypatch.setattr(platforms, "ensure_session", logged_in)
+    body = SimpleNamespace(areas=None, mode="recent", sales=False, catalog=False, search=None, ads_backfill=SimpleNamespace(
+        queries=["2026-01-04..2026-02-03", "2026-02-04..2026-03-06"], breakdowns=["2026-04-29..2026-07-27"]))
+
+    async def run():
+        out = {}
+        for kind, rng, _, fn in await platforms.PLATFORMS["instamart"].plan_sync(FakePage(), body):
+            if kind in ("ads_keywords", "ads_breakdown"):
+                try:
+                    out[(kind, rng)] = json.loads((await fn())[1])
+                except platforms.SyncError as e:
+                    out[(kind, rng)] = str(e)
+        return out
+    out = asyncio.run(run())
+    good = out[("ads_keywords", "2026-01-04..2026-02-03")]
+    assert (good["from"], good["to"], good["days"][0]["reporting"]["search_query"][0]["search_query"]) == ("2026-01-04", "2026-02-03", "frozen fun")
+    assert "HTTP 400" in out[("ads_keywords", "2026-02-04..2026-03-06")]
+    assert {r for k, r in out if k == "ads_breakdown" and r.endswith("2026-07-27")} == {f"{d} 2026-04-29..2026-07-27" for d in ("keyword", "product", "city")}
+    assert sum(a == "2026-04-29" for _, a, _ in asked) == 3

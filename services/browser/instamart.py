@@ -296,7 +296,15 @@ class Portal:
         u = urlparse(url)
         if u.scheme != "https" or not (u.hostname or "").endswith(REPORT_HOST_SUFFIX):
             raise InstamartError("api_error", f"Unexpected report host {u.hostname!r}")
-        r = await (await self._fresh()).context.request.get(url, timeout=120000)
+        for attempt in range(3):  # a dropped connection must not lose a report the portal took minutes to build
+            try:
+                r = await (await self._fresh()).context.request.get(url, timeout=120000)
+                break
+            except Exception as e:  # noqa: BLE001 - the message holds the signed link: never pass it on
+                self.log.append({"download_retry": attempt + 1, "error": type(e).__name__})
+                if attempt == 2:
+                    raise InstamartError("api_error", "Report download failed: the connection dropped 3 times") from None
+                await asyncio.sleep(3 * (attempt + 1))
         if r.status != 200:
             raise InstamartError("api_error", f"Report download failed: HTTP {r.status}")
         return await r.body()

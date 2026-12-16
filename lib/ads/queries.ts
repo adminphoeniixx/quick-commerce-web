@@ -6,6 +6,7 @@ import { prisma } from "@/lib/db";
 import { BadRequest, NoBrand, NotFound } from "@/lib/http";
 import { requireSession } from "@/lib/auth/session";
 import { requirePermission, resolveOrgId } from "@/lib/rbac/authorize";
+import { adBreakdown } from "@/lib/insights/queries";
 import { NOT_SOLD_STATUS } from "@/lib/channels/ingest";
 
 export const ADS_PLATFORM = "blinkit-ads";
@@ -105,15 +106,32 @@ export function metrics(r: Partial<MetricRow> | undefined) {
   };
 }
 
+/** Sold units and value per brand, day and item on the seller platform behind an ads platform.
+ *  Instamart reports daily product totals (DailyMetric), Blinkit order lines. */
+const sellerSales = (ads: AdsPlatformSlug, sellerPlatformId: number) => ads === "instamart-ads"
+  ? Prisma.sql`(SELECT b."orgId", k."brandId", m."metricDate" AS day, k."skuCode" AS "itemId", m.gmv, m."unitsSold" AS units
+      FROM "DailyMetric" m JOIN "PlatformListing" l ON l.id = m."listingId" JOIN "Sku" k ON k.id = l."skuId" JOIN "Brand" b ON b.id = k."brandId"
+      WHERE l."platformId" = ${sellerPlatformId})`
+  : Prisma.sql`(SELECT "orgId", "brandId", "orderDate" AS day, "itemId", "grossAmount" AS gmv, quantity AS units
+      FROM "ChannelOrder" WHERE "platformId" = ${sellerPlatformId} AND status !~* ${NOT_SOLD_STATUS})`;
+
+/** Products each campaign advertises: its settings (Blinkit) or the Product x Campaign report (Instamart).
+ *  That report has its own product ids, so its rows are matched to the seller catalog by name.
+ *  Brand banners name an image instead of products: those campaigns have none. */
+const campaignProducts = (brandId: bigint, adsPlatformId: number, sellerPlatformId: number | null) => Prisma.sql`(
+  SELECT "campaignId", UNNEST("productIds") AS pid FROM "AdCampaign" WHERE "brandId" = ${brandId} AND "platformId" = ${adsPlatformId}
+  UNION SELECT b."campaignId", p."productId" FROM "AdBreakdownPeriod" b
+    JOIN "ChannelProduct" p ON p."brandId" = b."brandId" AND p."platformId" = ${sellerPlatformId} AND (p."productId" = b."dimKey" OR LOWER(p.name) = LOWER(b.label))
+    WHERE b."brandId" = ${brandId} AND b."platformId" = ${adsPlatformId} AND b.dimension = 'product')`;
+
 async function sellerGmv(s: AdsScope, r: Range, productIds?: string[]) {
   if (!s.sellerPlatformId) return { gmv: 0, units: 0 };
   const products = productIds?.length
-    ? Prisma.sql`AND "itemId" IN (SELECT "itemId" FROM "ChannelProduct" WHERE "brandId" = ${s.brandId} AND "platformId" = ${s.sellerPlatformId} AND "productId" IN (${Prisma.join(productIds)}))`
+    ? Prisma.sql`AND o."itemId" IN (SELECT "itemId" FROM "ChannelProduct" WHERE "brandId" = ${s.brandId} AND "platformId" = ${s.sellerPlatformId} AND "productId" IN (${Prisma.join(productIds)}))`
     : Prisma.empty;
   const [row] = await prisma.$queryRaw<{ gmv: unknown; units: unknown }[]>`
-    SELECT SUM("grossAmount") AS gmv, SUM(quantity) AS units FROM "ChannelOrder"
-    WHERE "brandId" = ${s.brandId} AND "platformId" = ${s.sellerPlatformId} AND "orderDate" BETWEEN ${r.from} AND ${r.to}
-      AND status !~* ${NOT_SOLD_STATUS} ${products}`;
+    SELECT SUM(o.gmv) AS gmv, SUM(o.units) AS units FROM ${sellerSales(s.platform, s.sellerPlatformId)} o
+    WHERE o."brandId" = ${s.brandId} AND o.day BETWEEN ${r.from} AND ${r.to} ${products}`;
   return { gmv: n(row?.gmv), units: n(row?.units) };
 }
 
@@ -130,10 +148,12 @@ export async function adsOverview(s: AdsScope, r: Range) {
     adsKeywords(s, r, 10),
     sellerGmv(s, r),
     s.sellerPlatformId ? prisma.$queryRaw<{ day: Date; gmv: unknown }[]>`
-      SELECT "orderDate" AS day, SUM("grossAmount") AS gmv FROM "ChannelOrder"
-      WHERE "brandId" = ${s.brandId} AND "platformId" = ${s.sellerPlatformId} AND "orderDate" BETWEEN ${r.from} AND ${r.to} AND status !~* ${NOT_SOLD_STATUS}
-      GROUP BY 1` : Promise.resolve([]),
+      SELECT o.day, SUM(o.gmv) AS gmv FROM ${sellerSales(s.platform, s.sellerPlatformId)} o
+      WHERE o."brandId" = ${s.brandId} AND o.day BETWEEN ${r.from} AND ${r.to} GROUP BY 1` : Promise.resolve([]),
   ]);
+  // Instamart's search query report leaves out auto-suggest ads, which take most of the spend:
+  // rank its keywords from the keyword report (totals per period) instead.
+  const reported = s.platform === "instamart-ads" ? await adBreakdown(s, "keyword", null, { near: r }) : null;
   const kpis = metrics(k);
   const gmvByDay = new Map(sellerTrend.map((t) => [iso(t.day), n(t.gmv)]));
   return {
@@ -143,7 +163,10 @@ export async function adsOverview(s: AdsScope, r: Range) {
     trend: trend.map((t) => ({ date: iso(t.day), ...metrics(t), sellerGmv: gmvByDay.get(iso(t.day)) ?? 0 })),
     byType: byType.map((t) => ({ type: t.type, campaigns: n(t.campaigns), ...metrics(t) })),
     topCampaigns: campaigns.filter((c) => c.period.spend > 0).slice(0, 10),
-    topKeywords: keywords,
+    topKeywords: reported?.period
+      ? reported.rows.slice(0, 10).map((x) => ({ keyword: x.label, matchType: x.matchType, impressions: x.impressions, spend: x.spend, atc: x.atc, sales: x.sales, roas: x.roas, cpm: x.cpm, position: null, campaigns: x.campaigns }))
+      : keywords,
+    topKeywordsPeriod: reported?.period ?? null,
   };
 }
 
@@ -192,20 +215,27 @@ export async function keywordSpan(s: AdsScope) {
 export async function adsCampaign(s: AdsScope, campaignId: string, r: Range) {
   const c = await prisma.adCampaign.findUnique({ where: { brandId_platformId_campaignId: { brandId: s.brandId, platformId: s.platformId, campaignId } } });
   if (!c) throw NotFound("Campaign not found");
+  const productIds = (await prisma.$queryRaw<{ pid: string }[]>`
+    SELECT pid FROM ${campaignProducts(s.brandId, s.platformId, s.sellerPlatformId)} x WHERE "campaignId" = ${campaignId}`).map((x) => x.pid);
+  // Instamart exports no targeting list: show the keywords its keyword report names for this campaign.
+  const targeted = (c.keywords ?? []) as { keyword: string; bids?: { match_type?: string; cpm?: number }[] }[];
+  const reported = targeted.length ? [] : await prisma.adBreakdownPeriod.findMany({
+    where: { brandId: s.brandId, platformId: s.platformId, campaignId, dimension: "keyword", matchType: { not: null } },
+    distinct: ["label"], orderBy: { label: "asc" }, select: { label: true }, take: 200,
+  });
   const cw = Prisma.sql`${where(s, r)} AND "campaignId" = ${campaignId}`;
   const [[k], trend, keywords, products, seller] = await Promise.all([
     prisma.$queryRaw<MetricRow[]>`SELECT ${METRICS} FROM "AdCampaignDaily" WHERE ${cw}`,
     prisma.$queryRaw<(MetricRow & { day: Date })[]>`SELECT date AS day, ${METRICS} FROM "AdCampaignDaily" WHERE ${cw} GROUP BY 1 ORDER BY 1`,
     adsKeywords(s, r, 500, campaignId),
-    s.sellerPlatformId && c.productIds.length ? prisma.$queryRaw<{ productId: string; itemId: string; name: string; mrp: unknown; sp: unknown; units: unknown; gmv: unknown }[]>`
+    s.sellerPlatformId && productIds.length ? prisma.$queryRaw<{ productId: string; itemId: string; name: string; mrp: unknown; sp: unknown; units: unknown; gmv: unknown }[]>`
       SELECT p."productId", p."itemId", p.name, p.mrp, p."sellingPrice" AS sp,
-             COALESCE(SUM(o.quantity), 0) AS units, COALESCE(SUM(o."grossAmount"), 0) AS gmv
+             COALESCE(SUM(o.units), 0) AS units, COALESCE(SUM(o.gmv), 0) AS gmv
       FROM "ChannelProduct" p
-      LEFT JOIN "ChannelOrder" o ON o."brandId" = p."brandId" AND o."platformId" = p."platformId" AND o."itemId" = p."itemId"
-        AND o."orderDate" BETWEEN ${r.from} AND ${r.to} AND o.status !~* ${NOT_SOLD_STATUS}
-      WHERE p."brandId" = ${s.brandId} AND p."platformId" = ${s.sellerPlatformId} AND p."productId" IN (${Prisma.join(c.productIds)})
+      LEFT JOIN ${sellerSales(s.platform, s.sellerPlatformId)} o ON o."brandId" = p."brandId" AND o."itemId" = p."itemId" AND o.day BETWEEN ${r.from} AND ${r.to}
+      WHERE p."brandId" = ${s.brandId} AND p."platformId" = ${s.sellerPlatformId} AND p."productId" IN (${Prisma.join(productIds)})
       GROUP BY 1, 2, 3, 4, 5` : Promise.resolve([]),
-    sellerGmv(s, r, c.productIds),
+    sellerGmv(s, r, productIds),
   ]);
   const kpis = metrics(k);
   const known = new Set(products.map((p) => p.productId));
@@ -214,7 +244,7 @@ export async function adsCampaign(s: AdsScope, campaignId: string, r: Range) {
     campaign: {
       campaignId: c.campaignId, name: c.name, type: c.campaignType, objective: c.objective, status: c.status, startAt: c.startAt, endAt: c.endAt,
       budget: c.budget == null ? null : n(c.budget), pacing: c.pacing, regionType: c.regionType, cities: c.cities,
-      targetedKeywords: ((c.keywords ?? []) as { keyword: string; bids?: { match_type?: string; cpm?: number }[] }[]).map((x) => ({ keyword: x.keyword, bids: x.bids ?? [] })),
+      targetedKeywords: targeted.length ? targeted.map((x) => ({ keyword: x.keyword, bids: x.bids ?? [] })) : reported.map((x) => ({ keyword: x.label, bids: [] })),
       lifetime: { spend: c.lifetimeSpend == null ? null : n(c.lifetimeSpend), impressions: c.lifetimeImpressions == null ? null : n(c.lifetimeImpressions), sales: c.lifetimeSales == null ? null : n(c.lifetimeSales), atc: c.lifetimeAtc },
       updatedAt: c.updatedAt,
     },
@@ -223,7 +253,7 @@ export async function adsCampaign(s: AdsScope, campaignId: string, r: Range) {
     keywords,
     products: [
       ...products.map((p) => ({ productId: p.productId, itemId: p.itemId, name: p.name, mrp: p.mrp == null ? null : n(p.mrp), sellingPrice: p.sp == null ? null : n(p.sp), sellerUnits: n(p.units), sellerGmv: n(p.gmv) })),
-      ...c.productIds.filter((id) => !known.has(id)).map((id) => ({ productId: id, itemId: null, name: null, mrp: null, sellingPrice: null, sellerUnits: 0, sellerGmv: 0 })),
+      ...productIds.filter((id) => !known.has(id)).map((id) => ({ productId: id, itemId: null, name: null, mrp: null, sellingPrice: null, sellerUnits: 0, sellerGmv: 0 })),
     ],
     seller: { gmv: seller.gmv, units: seller.units, tacos: ratio(kpis.spend, seller.gmv) },
   };
@@ -250,8 +280,8 @@ export async function adsInsights(s: AdsScope) {
 }
 
 /** Ad totals for the main dashboard widget: one brand, or every brand in the org. */
-export async function adsSummary(orgId: bigint, brandId: bigint | null, r: Range) {
-  const ids = await platformIds();
+export async function adsSummary(orgId: bigint, brandId: bigint | null, r: Range, platform: AdsPlatformSlug = ADS_PLATFORM) {
+  const ids = await platformIds(platform);
   const brand = brandId ? Prisma.sql`AND "brandId" = ${brandId}` : Prisma.empty;
   const [[k], trend, [seller], [acct], connected] = await Promise.all([
     prisma.$queryRaw<MetricRow[]>`SELECT ${METRICS} FROM "AdCampaignDaily" WHERE "orgId" = ${orgId} AND "platformId" = ${ids.ads} ${brand} AND date BETWEEN ${r.from} AND ${r.to}`,
@@ -259,13 +289,12 @@ export async function adsSummary(orgId: bigint, brandId: bigint | null, r: Range
       SELECT date AS day, SUM(spend) AS spend, SUM("totalSales") AS sales FROM "AdCampaignDaily"
       WHERE "orgId" = ${orgId} AND "platformId" = ${ids.ads} ${brand} AND date BETWEEN ${r.from} AND ${r.to} GROUP BY 1 ORDER BY 1`,
     ids.seller ? prisma.$queryRaw<{ gmv: unknown }[]>`
-      SELECT SUM("grossAmount") AS gmv FROM "ChannelOrder" WHERE "orgId" = ${orgId} AND "platformId" = ${ids.seller} ${brand}
-        AND "orderDate" BETWEEN ${r.from} AND ${r.to} AND status !~* ${NOT_SOLD_STATUS}` : Promise.resolve([{ gmv: 0 }]),
+      SELECT SUM(gmv) AS gmv FROM ${sellerSales(platform, ids.seller)} o WHERE "orgId" = ${orgId} ${brand} AND day BETWEEN ${r.from} AND ${r.to}` : Promise.resolve([{ gmv: 0 }]),
     prisma.$queryRaw<{ wallet: unknown; active: unknown }[]>`
       SELECT (SELECT SUM(w) FROM (SELECT DISTINCT ON ("brandId") "walletBalance" AS w FROM "AdAccountSnapshot"
                WHERE "orgId" = ${orgId} AND "platformId" = ${ids.ads} ${brand} ORDER BY "brandId", "snapshotDate" DESC) x) AS wallet,
              (SELECT COUNT(*) FROM "AdCampaign" WHERE "orgId" = ${orgId} AND "platformId" = ${ids.ads} ${brand} AND status = 'ACTIVE') AS active`,
-    prisma.platformConnection.count({ where: { orgId, platformId: ids.ads, ...(brandId ? { brandId } : {}) } }),
+    prisma.platformConnection.count({ where: { orgId, platformId: platform === "instamart-ads" && ids.seller ? ids.seller : ids.ads, ...(brandId ? { brandId } : {}) } }),
   ]);
   const kpis = metrics(k);
   const gmv = n(seller?.gmv);
@@ -277,17 +306,17 @@ export async function adsSummary(orgId: bigint, brandId: bigint | null, r: Range
   };
 }
 
-/** Which ad campaigns promote each seller product (by Blinkit product id), with their period spend. */
-export async function productAdCoverage(orgId: bigint, brandId: bigint, r: Range) {
-  const ids = await platformIds();
+/** Which ad campaigns promote each seller product (by the platform's product id), with their period spend. */
+export async function productAdCoverage(s: AdsScope, r: Range) {
+  const { orgId, brandId, platformId } = s;
   const rows = await prisma.$queryRaw<{ productId: string; campaigns: unknown; active: unknown; spend: unknown; sales: unknown; names: string[] }[]>`
     SELECT pid AS "productId", COUNT(DISTINCT c."campaignId") AS campaigns, COUNT(DISTINCT c."campaignId") FILTER (WHERE c.status = 'ACTIVE') AS active,
            COALESCE(SUM(d.spend), 0) AS spend, COALESCE(SUM(d."totalSales"), 0) AS sales, ARRAY_AGG(DISTINCT c.name) AS names
-    FROM "AdCampaign" c CROSS JOIN LATERAL UNNEST(c."productIds") AS pid
+    FROM "AdCampaign" c JOIN ${campaignProducts(brandId, platformId, s.sellerPlatformId)} x ON x."campaignId" = c."campaignId"
     LEFT JOIN (SELECT "campaignId", SUM(spend) AS spend, SUM("totalSales") AS "totalSales" FROM "AdCampaignDaily"
-               WHERE "orgId" = ${orgId} AND "brandId" = ${brandId} AND "platformId" = ${ids.ads} AND date BETWEEN ${r.from} AND ${r.to} GROUP BY 1) d
+               WHERE "orgId" = ${orgId} AND "brandId" = ${brandId} AND "platformId" = ${platformId} AND date BETWEEN ${r.from} AND ${r.to} GROUP BY 1) d
       ON d."campaignId" = c."campaignId"
-    WHERE c."orgId" = ${orgId} AND c."brandId" = ${brandId} AND c."platformId" = ${ids.ads}
+    WHERE c."orgId" = ${orgId} AND c."brandId" = ${brandId} AND c."platformId" = ${platformId}
     GROUP BY 1`;
   return Object.fromEntries(rows.map((x) => [x.productId, {
     campaigns: n(x.campaigns), active: n(x.active), campaignSpend: n(x.spend), campaignSales: n(x.sales), names: x.names ?? [],

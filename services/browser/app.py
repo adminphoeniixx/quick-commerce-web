@@ -350,6 +350,12 @@ class AreaSpec(BaseModel):
     city: str = Field(min_length=1, max_length=60)
 
 
+class AdsBackfillSpec(BaseModel):
+    # Past "from..to" windows (Instamart Ads) that were never downloaded.
+    queries: list[str] = Field(default_factory=list, max_length=14)
+    breakdowns: list[str] = Field(default_factory=list, max_length=6)
+
+
 class SyncBody(BaseModel):
     platform: str
     # full = every range the panel offers; recent = current month + last 30 days.
@@ -364,6 +370,7 @@ class SyncBody(BaseModel):
     bids: list[BidSpec] | None = Field(None, max_length=200)  # Blinkit Ads only: apply these, nothing else
     campaign_action: CampaignActionSpec | None = None
     areas: list[AreaSpec] | None = Field(None, max_length=40)  # Instamart only: stock check per area, nothing else
+    ads_backfill: AdsBackfillSpec | None = None  # Instamart only: extra ads history windows
 
 
 # Syncs run as background jobs (a full sync can take many minutes); callers poll status.

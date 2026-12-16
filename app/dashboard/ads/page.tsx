@@ -14,7 +14,7 @@ interface Overview {
   seller: { gmv: number; tacos: number | null; adSalesShare: number | null };
   trend: (Metrics & { date: string; sellerGmv: number })[];
   byType: (Metrics & { type: string; campaigns: number })[];
-  topCampaigns: Campaign[]; topKeywords: Keyword[];
+  topCampaigns: Campaign[]; topKeywords: Keyword[]; topKeywordsPeriod: { from: string; to: string } | null;
 }
 
 function OverviewView({ query, version, platform }: AdsCtx) {
@@ -46,9 +46,9 @@ function OverviewView({ query, version, platform }: AdsCtx) {
               <td className="tnum text-right">{inr(c.period.spend)}</td><td className="tnum text-right">{inr(c.period.sales)}</td><td className="tnum text-right font-semibold">{roasText(c.period.roas)}</td></tr>)}</tbody></table></div>
           {!d.topCampaigns.length && <p className="py-6 text-center text-xs" style={{ color: "var(--muted)" }}>No spend in this period.</p>}
         </Card>
-        <Card title="Top keywords & placements" subtitle="By spend" right={<Link href="/dashboard/ads/keywords" className="text-xs font-semibold" style={{ color: "var(--accent)" }}>All keywords →</Link>}>
+        <Card title="Top keywords & placements" subtitle={d.topKeywordsPeriod ? `By spend, ${d.topKeywordsPeriod.from} – ${d.topKeywordsPeriod.to} (report period)` : "By spend"} right={<Link href="/dashboard/ads/keywords" className="text-xs font-semibold" style={{ color: "var(--accent)" }}>All keywords →</Link>}>
           <div className="overflow-x-auto"><table className="w-full min-w-[420px] text-[12px]"><thead><tr style={{ color: "var(--muted)" }}><th className="py-1.5 text-left font-medium">Keyword</th><th className="text-right font-medium">Spend</th><th className="text-right font-medium">ATC</th><th className="text-right font-medium">Sales</th><th className="text-right font-medium">ROAS</th></tr></thead>
-            <tbody>{d.topKeywords.map((x) => <tr key={x.keyword + x.matchType} className="border-t" style={{ borderColor: "var(--border)" }}>
+            <tbody>{d.topKeywords.map((x) => <tr key={x.keyword + x.matchType + x.campaigns.join()} className="border-t" style={{ borderColor: "var(--border)" }}>
               <td className="py-1.5 pr-2">{x.keyword}<div className="text-[10px]" style={{ color: "var(--muted)" }}>{x.matchType?.replace("_", " ").toLowerCase()}{x.position != null ? ` · avg slot ${x.position}` : ""}</div></td>
               <td className="tnum text-right">{inr(x.spend)}</td><td className="tnum text-right">{fmtN(x.atc)}</td><td className="tnum text-right">{inr(x.sales)}</td><td className="tnum text-right font-semibold">{roasText(x.roas)}</td></tr>)}</tbody></table></div>
           {!d.topKeywords.length && <p className="py-6 text-center text-xs" style={{ color: "var(--muted)" }}>No keyword data in this period (keyword reports cover the last 30 days).</p>}

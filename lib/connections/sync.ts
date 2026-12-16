@@ -7,6 +7,7 @@ import { aggregateBrand } from "@/lib/analytics/aggregate";
 import { parseProductListing, parseSalesSummary, parseStockOnHand, type CatalogProduct } from "@/lib/channels/blinkit";
 import { ingestCatalog, ingestInventory, ingestOrders, type ChannelCtx } from "@/lib/channels/ingest";
 import { ingestAdReport, isAdReport, AD_REPORT_TYPES } from "@/lib/ads/ingest";
+import { pendingBackfill } from "@/lib/ads/backfill";
 import { ingestListingSeo } from "@/lib/seo/ingest";
 import { ingestSalesInsights } from "@/lib/insights/ingest";
 import { ingestSearch } from "@/lib/seo/search";
@@ -204,7 +205,13 @@ export async function runBrowserSync(connectionId: bigint, trigger: SyncTrigger,
       select: { id: true },
     });
     const mode = !backfilled ? "full" : trigger === "connect" ? connectSyncMode(Boolean(hasSuccessfulReport)) : "recent";
-    const out = await fetchReports(c.id, c.platform.slug, { mode, ...opts });
+    // Instamart: one portal login brings sales (instamart) and Instamart Ads (instamart-ads) data.
+    const adsPlatformId = c.platform.slug === "instamart"
+      ? (await prisma.platform.findUnique({ where: { slug: "instamart-ads" }, select: { id: true } }))?.id
+      : null;
+    if (adsPlatformId === undefined) throw new Error("instamart-ads platform is not set up (run migrations)");
+    const adsBackfill = adsPlatformId && !opts.areas ? await pendingBackfill({ brandId: c.brandId, platformId: c.platformId }, adsPlatformId) ?? undefined : undefined;
+    const out = await fetchReports(c.id, c.platform.slug, { mode, adsBackfill, ...opts });
     if (!out.ok) {
       if (NEEDS_RECONNECT.has(out.code)) {
         const msg = out.code === "login_required" ? `${c.platform.name} login expired. Click "Reconnect" to log in again.` : out.message;
@@ -217,11 +224,6 @@ export async function runBrowserSync(connectionId: bigint, trigger: SyncTrigger,
     }
 
     // Catalog first so products carry full details before order lines reference them.
-    // Instamart: one portal login brings sales (instamart) and Instamart Ads (instamart-ads) data.
-    const adsPlatformId = c.platform.slug === "instamart"
-      ? (await prisma.platform.findUnique({ where: { slug: "instamart-ads" }, select: { id: true } }))?.id
-      : null;
-    if (adsPlatformId === undefined) throw new Error("instamart-ads platform is not set up (run migrations)");
     const results = await importReports({ orgId: c.orgId, brandId: c.brandId, platformId: c.platformId }, out.reports, trigger, opts.search?.facilityId ?? null, adsPlatformId);
 
     const failed = results.filter((r) => !r.ok).map((r) => r.label);
