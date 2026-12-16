@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { AdsShell, type Metrics, Kpi, inr, roasText, pctText, StatusPill, TYPE_LABEL, CampaignEditNotice, canEditCampaigns, type AdsCtx } from "@/components/ads/AdsShell";
+import { AdsShell, type Metrics, Kpi, inr, sellerName, adsColor, roasText, pctText, StatusPill, TYPE_LABEL, CampaignEditNotice, canEditCampaigns, type AdsCtx } from "@/components/ads/AdsShell";
 import { AdsTrend } from "@/components/ads/AdsTrend";
 import { Card } from "@/components/Card";
 import { apiGet, ApiError } from "@/lib/client/api";
@@ -26,7 +26,7 @@ function CampaignView({ query, version, platform, meta }: AdsCtx) {
   useEffect(() => { apiGet<Detail>(`/api/ads/campaigns/${id}?${query}`).then(setD).catch((e) => setError(e instanceof ApiError ? e.message : "Could not load campaign")); }, [id, query, version]);
   if (error) return <p className="text-sm" style={{ color: "var(--crit)" }}>{error}</p>;
   if (!d) return <p className="py-8 text-center text-sm" style={{ color: "var(--muted)" }}>Loading…</p>;
-  const c = d.campaign, k = d.kpis;
+  const c = d.campaign, k = d.kpis, seller = sellerName(platform);
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3"><Link href="/dashboard/ads/campaigns" className="text-xs font-semibold" style={{ color: "var(--accent)" }}>← Campaigns</Link>
@@ -40,9 +40,9 @@ function CampaignView({ query, version, platform, meta }: AdsCtx) {
         <Kpi label="ATC" value={fmtN(k.atc)} sub={`${inr(k.costPerAtc)} per ATC`} />
         <Kpi label="Units sold" value={fmtN(k.qty)} />
         <Kpi label="New users" value={fmtN(k.newUsers)} />
-        <Kpi label="TACoS on these products" value={pctText(d.seller.tacos)} sub={`${inr(d.seller.gmv)} Blinkit sales of advertised products`} />
+        <Kpi label="TACoS on these products" value={pctText(d.seller.tacos)} sub={`${inr(d.seller.gmv)} ${seller} sales of advertised products`} />
       </div>
-      <AdsTrend data={d.trend} />
+      <AdsTrend data={d.trend} platformLabel={seller} color={adsColor(platform)} />
       <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
         <Card title="Keyword & placement performance" subtitle="Search keywords, or recommendation placements; reports synced for the last 30 days">
           <div className="overflow-x-auto"><table className="w-full min-w-[640px] text-[12px]"><thead><tr style={{ color: "var(--muted)" }}>{["Keyword", "Impr.", "Spend", "CPM", "ATC", "Sales", "ROAS", "Avg slot"].map((h) => <th key={h} className={`py-1.5 font-medium ${h === "Keyword" ? "text-left" : "text-right"}`}>{h}</th>)}</tr></thead>
@@ -69,8 +69,8 @@ function CampaignView({ query, version, platform, meta }: AdsCtx) {
           </Card>
         </div>
       </div>
-      <Card title="Advertised products" subtitle="Matched to your Blinkit seller catalog; seller sales are all Blinkit orders in the period, not only ad-driven">
-        <div className="overflow-x-auto"><table className="w-full min-w-[640px] text-[12px]"><thead><tr style={{ color: "var(--muted)" }}>{["Product", "Blinkit product id", "MRP", "Selling price", "Units sold", "Blinkit sales"].map((h) => <th key={h} className={`py-1.5 font-medium ${h === "Product" || h === "Blinkit product id" ? "text-left" : "text-right"}`}>{h}</th>)}</tr></thead>
+      <Card title="Advertised products" subtitle={`Matched to your ${seller} seller catalog; seller sales are all ${seller} orders in the period, not only ad-driven`}>
+        <div className="overflow-x-auto"><table className="w-full min-w-[640px] text-[12px]"><thead><tr style={{ color: "var(--muted)" }}>{["Product", `${seller} product id`, "MRP", "Selling price", "Units sold", `${seller} sales`].map((h) => <th key={h} className={`py-1.5 font-medium ${h === "Product" || h === `${seller} product id` ? "text-left" : "text-right"}`}>{h}</th>)}</tr></thead>
           <tbody>{d.products.map((p) => <tr key={p.productId} className="border-t" style={{ borderColor: "var(--border)" }}>
             <td className="py-1.5">{p.itemId ? <Link href={`/dashboard/seller/orders?itemId=${p.itemId}`} className="hover:underline">{p.name}</Link> : <span style={{ color: "var(--muted)" }}>Not in the synced seller catalog</span>}</td>
             <td className="tnum">{p.productId}</td><td className="tnum text-right">{inr(p.mrp)}</td><td className="tnum text-right">{inr(p.sellingPrice)}</td><td className="tnum text-right">{fmtN(p.sellerUnits)}</td><td className="tnum text-right">{inr(p.sellerGmv)}</td></tr>)}</tbody></table></div>

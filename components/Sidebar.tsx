@@ -7,12 +7,14 @@ import { useTheme } from "next-themes";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { platformName } from "@/lib/platforms";
+import { useSelectedPlatform } from "@/lib/client/selected-platform";
 
-const NAV = [
+const nav = (platform: string) => [
   // Every entry has its own icon so the rail stays readable without labels.
   { icon: LayoutDashboard, label: "Dashboard", href: "/dashboard" },
-  { icon: ShoppingBag, label: "Blinkit sales, orders & products", href: "/dashboard/seller/sales", match: "/dashboard/seller" },
-  { icon: Megaphone, label: "Blinkit Ads: spend, ROAS, campaigns & keywords", href: "/dashboard/ads" },
+  { icon: ShoppingBag, label: `${platform} sales, orders & products`, href: "/dashboard/seller/sales", match: "/dashboard/seller" },
+  { icon: Megaphone, label: `${platform} Ads: spend, ROAS, campaigns & keywords`, href: "/dashboard/ads" },
   { icon: Package, label: "Product catalog", href: "/dashboard/products" },
   { icon: Boxes, label: "Availability", href: "/dashboard/availability" },
   { icon: Tag, label: "Pricing", href: "/dashboard/pricing" },
@@ -27,6 +29,7 @@ const NAV = [
 
 export function Sidebar() {
   const pathname = usePathname();
+  const platform = platformName(useSelectedPlatform());
   const { resolvedTheme, setTheme } = useTheme();
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
@@ -45,11 +48,11 @@ export function Sidebar() {
         Q
       </div>
 
-      {NAV.map(({ icon: Icon, label, href, ...rest }) => {
+      {nav(platform).map(({ icon: Icon, label, href, ...rest }) => {
         const match = "match" in rest ? rest.match : href;
         const active = href === "/dashboard" ? pathname === href : pathname.startsWith(match ?? "#");
         return <Link
-          key={label}
+          key={href}
           href={href ?? "/dashboard"}
           title={label}
           aria-label={label}

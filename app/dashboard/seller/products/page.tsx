@@ -48,7 +48,7 @@ function ProductsView({ brandId, platform, meta, version }: { brandId: string; p
       {error && <p className="text-sm" style={{ color: "var(--crit)" }}>{error}</p>}
       <div className="overflow-x-auto rounded-card border" style={{ borderColor: "var(--border)", background: "var(--surface)" }}>
         <table className="w-full min-w-[1050px] text-[12px]">
-          <thead><tr style={{ color: "var(--muted)" }}>{["Product", "IDs", "UoM", "MRP", "Selling price", "Status", "Category", "GST", "Commission", "Fulfilment fee", "Units sold", "Sales", "Blinkit Ads"].map((h) => <th key={h} className="whitespace-nowrap px-3 py-2.5 text-left font-medium">{h}</th>)}</tr></thead>
+          <thead><tr style={{ color: "var(--muted)" }}>{["Product", "IDs", "UoM", "MRP", "Selling price", "Status", "Category", "GST", "Commission", "Fulfilment fee", "Units sold", "Sales", ...(platform === "blinkit" ? ["Blinkit Ads"] : [])].map((h) => <th key={h} className="whitespace-nowrap px-3 py-2.5 text-left font-medium">{h}</th>)}</tr></thead>
           <tbody>{products?.map((p) => (
             <Fragment key={p.id}>
               <tr onClick={() => setOpen(open === p.id ? null : p.id)} className="cursor-pointer border-t" style={{ borderColor: "var(--border)" }}>
@@ -61,11 +61,11 @@ function ProductsView({ brandId, platform, meta, version }: { brandId: string; p
                 <td className="tnum px-3">{inr(p.fulfillmentFee)}</td>
                 <td className="tnum px-3">{p.sales ? p.sales.units.toLocaleString("en-IN") : "0"}</td>
                 <td className="tnum px-3">{p.sales ? <Link href={`/dashboard/seller/orders?itemId=${p.itemId}`} onClick={(e) => e.stopPropagation()} className="hover:underline">{inr(p.sales.gmv)}</Link> : "—"}</td>
-                <td className="px-3 text-[11px]">{p.productId && ads[p.productId] ? <Link href="/dashboard/ads/campaigns" onClick={(e) => e.stopPropagation()} className="hover:underline" title={ads[p.productId].names.join(", ")}>
-                  {ads[p.productId].campaigns} campaigns{ads[p.productId].active ? ` (${ads[p.productId].active} active)` : ""}<br /><span className="tnum" style={{ color: "var(--muted)" }}>spend {inr(ads[p.productId].campaignSpend)}</span></Link> : "—"}</td>
+                {platform === "blinkit" && <td className="px-3 text-[11px]">{p.productId && ads[p.productId] ? <Link href="/dashboard/ads/campaigns" onClick={(e) => e.stopPropagation()} className="hover:underline" title={ads[p.productId].names.join(", ")}>
+                  {ads[p.productId].campaigns} campaigns{ads[p.productId].active ? ` (${ads[p.productId].active} active)` : ""}<br /><span className="tnum" style={{ color: "var(--muted)" }}>spend {inr(ads[p.productId].campaignSpend)}</span></Link> : "—"}</td>}
               </tr>
               {open === p.id && (
-                <tr className="border-t" style={{ borderColor: "var(--border)", background: "var(--surface-2)" }}><td colSpan={13} className="px-3 py-3">
+                <tr className="border-t" style={{ borderColor: "var(--border)", background: "var(--surface-2)" }}><td colSpan={platform === "blinkit" ? 13 : 12} className="px-3 py-3">
                   <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                     {(Array.isArray(p.details) ? p.details : []).map(({ group, fields }) => (
                       <div key={group}>

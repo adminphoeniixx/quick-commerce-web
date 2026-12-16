@@ -59,5 +59,5 @@ function InsightsView({ brandId, version }: AdsCtx) {
 }
 
 export default function AdsInsightsPage() {
-  return <AdsShell dated={false} allowEmpty title="Account & insights" subtitle="Blinkit Ads: wallet, ad credit, festive demand, collections. Instamart Ads: share of voice, market share, CTR, CVR and ad breakdowns.">{(ctx) => ctx.platform === "instamart-ads" ? <InstamartInsights {...ctx} /> : <InsightsView {...ctx} />}</AdsShell>;
+  return <AdsShell dated={false} allowEmpty title="Account & insights" subtitle={(p) => p === "instamart-ads" ? "Share of voice, market share, CTR, CVR and ad breakdowns." : "Wallet, ad credit, festive demand and collections."}>{(ctx) => ctx.platform === "instamart-ads" ? <InstamartInsights {...ctx} /> : <InsightsView {...ctx} />}</AdsShell>;
 }

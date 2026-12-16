@@ -225,5 +225,5 @@ function BidsView({ brandId, query, version }: AdsCtx) {
 }
 
 export default function AdsBidsPage() {
-  return <AdsShell title="Bids" subtitle="Every Blinkit Ads keyword bid. Changes need approval, then they are applied on Blinkit Ads.">{(ctx) => <BidsView {...ctx} />}</AdsShell>;
+  return <AdsShell title="Bids" subtitle={(p) => p === "instamart-ads" ? "Keyword bids." : "Every Blinkit Ads keyword bid. Changes need approval, then they are applied on Blinkit Ads."}>{(ctx) => <BidsView {...ctx} />}</AdsShell>;
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ChannelTabs } from "@/components/ChannelTabs";
 import { PageHeader } from "@/components/PageHeader";
 import { KpiGrid } from "@/components/KpiGrid";
@@ -48,7 +48,9 @@ export default function DashboardPage() {
 
   useEffect(() => { getBrands().then(setBrands).catch(() => {}); }, []);
 
+  const latest = useRef(0); // a late reply for an earlier platform, brand or range is dropped
   const load = useCallback(async () => {
+    const request = ++latest.current;
     setLoading(true); setError("");
     const to = new Date();
     const from = new Date(to.getTime() - (rangeDays - 1) * 86400000);
@@ -63,14 +65,15 @@ export default function DashboardPage() {
         getOverview(params), getTrend(params), getPlatforms(params), getSkus(params),
         getAvailability(params), getPricing(params), getSov(params), getKeywords(params), getCategories(params), getComparison(params),
       ]);
+      if (request !== latest.current) return;
       setOverview(o); setTrend(t); setPlatforms(p); setSkus(s);
       setCityAvail(av.byCity); setOosTrend(av.oosTrend); setPricing(pr);
       setSov(sv); setKeywords(kw);
       setCategories(cat); setComparison(cmp); setActiveParams(params);
       setUpdatedAt(new Date());
     } catch (e: any) {
-      setError(e?.message ?? "Failed to load analytics");
-    } finally { setLoading(false); }
+      if (request === latest.current) setError(e?.message ?? "Failed to load analytics");
+    } finally { if (request === latest.current) setLoading(false); }
   }, [brandId, channel, rangeDays]);
 
   useEffect(() => { load(); }, [load]);
@@ -116,7 +119,7 @@ export default function DashboardPage() {
 
           {!loading && overview && overview.gmv === 0 && (
             <div className="mb-4 rounded-card border border-dashed p-5 text-center text-[13px]" style={{ borderColor: "var(--axis)", color: "var(--muted)" }}>
-              No sales data for this selection yet. <a href="/dashboard/connections" className="font-semibold underline" style={{ color: "var(--accent)" }}>Connect Blinkit</a> to sync sales automatically, or import a CSV/Excel export from <b>Data import</b>.
+              No sales data for this selection yet. <a href="/dashboard/connections" className="font-semibold underline" style={{ color: "var(--accent)" }}>Connect {channel === "ALL" ? "a platform" : label}</a> to sync sales automatically, or import a CSV/Excel export from <b>Data import</b>.
             </div>
           )}
 

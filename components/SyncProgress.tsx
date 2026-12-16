@@ -14,10 +14,11 @@ interface Progress {
   totals: { kind: "seller"; products: number; orderLines: number } | { kind: "ads"; campaigns: number; campaignDays: number; keywordRows: number }
     | { kind: "seo"; products: number; searchResults: number; searchFailed: boolean } | null;
   liveView: boolean;
+  platform: { slug: string; name: string };
 }
 
 const dur = (s: number) => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`);
-const PHASE = { queued: "Starting", downloading: "Downloading from Blinkit", saving: "Saving to QCP", done: "Completed", failed: "Failed" };
+const PHASE = { queued: "Starting", downloading: "Downloading", saving: "Saving to QCP", done: "Completed", failed: "Failed" };
 
 function StepIcon({ status }: { status: string }) {
   if (status === "ok") return <CheckCircle2 size={15} style={{ color: "var(--good, #1a7f37)" }} />;
@@ -83,7 +84,7 @@ export default function SyncProgress({ connectionId, since, onFinished }: { conn
     <div className="grid gap-4 md:grid-cols-[1fr_380px]">
       <div>
         <div className="flex items-center gap-2">
-          <span className="rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ background: p.phase === "failed" ? "var(--crit)" : p.phase === "done" ? "var(--good, #1a7f37)" : "var(--accent)", color: "#fff" }}>{PHASE[p.phase]}</span>
+          <span className="rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ background: p.phase === "failed" ? "var(--crit)" : p.phase === "done" ? "var(--good, #1a7f37)" : "var(--accent)", color: "#fff" }}>{p.phase === "downloading" ? `Downloading from ${p.platform.name}` : PHASE[p.phase]}</span>
           <span className="text-[13px] font-semibold">{p.activity}</span>
         </div>
         <div className="mt-3 h-2 overflow-hidden rounded-full" style={{ background: "var(--surface-2)" }} role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
@@ -103,7 +104,8 @@ export default function SyncProgress({ connectionId, since, onFinished }: { conn
           {p.steps.length > 0 && (
             <li className="flex items-start gap-2">
               <span className="mt-0.5"><StepIcon status={p.phase === "saving" ? "running" : p.phase === "done" ? "ok" : p.phase === "failed" ? "failed" : "pending"} /></span>
-              <span>{p.steps.some((s) => s.label.toLowerCase().includes("campaign")) ? "Save ad campaigns, performance & keywords into QCP"
+              <span>{p.platform.slug === "instamart" ? "Save sales, catalog & ads into QCP"
+                : p.steps.some((s) => s.label.toLowerCase().includes("campaign")) ? "Save ad campaigns, performance & keywords into QCP"
                 : p.steps.every((s) => /listing seo|blinkit\.com search/i.test(s.label)) ? "Save SEO data into QCP" : "Save sales, orders & products into QCP"}</span>
             </li>
           )}
@@ -129,7 +131,7 @@ export default function SyncProgress({ connectionId, since, onFinished }: { conn
         )}
         {p.phase === "done" && p.totals?.kind === "seller" && (
           <div className="mt-4 rounded-lg border p-3 text-[13px]" style={{ borderColor: "var(--border)" }}>
-            QCP now has <b>{p.totals.orderLines.toLocaleString("en-IN")}</b> Blinkit order lines and <b>{p.totals.products}</b> products.
+            QCP now has {p.totals.orderLines > 0 && <><b>{p.totals.orderLines.toLocaleString("en-IN")}</b> {p.platform.name} order lines and </>}<b>{p.totals.products}</b> {p.platform.name} products.
             <div className="mt-2 flex flex-wrap gap-3 text-[12px] font-semibold">
               <Link href="/dashboard/seller/sales" style={{ color: "var(--accent)" }}>Open sales analysis →</Link>
               <Link href="/dashboard/seller/orders" style={{ color: "var(--accent)" }}>Orders →</Link>

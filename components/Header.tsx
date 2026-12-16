@@ -5,11 +5,13 @@ import { usePathname } from "next/navigation";
 import Link from "next/link";
 import { Calendar, Download, LogOut, Users, ShieldCheck, ChevronDown, Check, UploadCloud, Crown } from "lucide-react";
 import { AlertBell } from "@/components/AlertBell";
+import { platformName } from "@/lib/platforms";
+import { useSelectedPlatform } from "@/lib/client/selected-platform";
 import { useAuth } from "@/components/auth/AuthProvider";
 
 // Section name shown in the top bar, from the current route (longest prefix wins).
-const SECTIONS: [string, string][] = [
-  ["/dashboard/seller", "Blinkit seller data"], ["/dashboard/products", "Product catalog"],
+const sections = (platform: string): [string, string][] => [
+  ["/dashboard/seller", `${platform} seller data`], ["/dashboard/ads", `${platform} Ads`], ["/dashboard/alerts", "Alerts"], ["/dashboard/products", "Product catalog"],
   ["/dashboard/availability", "Availability"], ["/dashboard/pricing", "Pricing"],
   ["/dashboard/visibility", "Share of voice"], ["/dashboard/keywords", "Keywords"],
   ["/dashboard/reports", "Reports & exports"], ["/dashboard/connections", "Connections"],
@@ -19,7 +21,7 @@ const SECTIONS: [string, string][] = [
 
 export function Header() {
   const pathname = usePathname();
-  const section = SECTIONS.find(([prefix]) => pathname.startsWith(prefix))?.[1] ?? "Quick Commerce Pulse";
+  const section = sections(platformName(useSelectedPlatform())).find(([prefix]) => pathname.startsWith(prefix))?.[1] ?? "Quick Commerce Pulse";
   const { me, logout, switchOrg } = useAuth();
   const [menu, setMenu] = useState(false);
   const [orgMenu, setOrgMenu] = useState(false);

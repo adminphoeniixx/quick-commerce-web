@@ -9,7 +9,10 @@ interface Report {
   rowsTotal: number; rowsImported: number; fileName: string | null; error: string | null; trigger: string; createdAt: string;
 }
 
-const TYPE: Record<string, string> = { sales_summary: "Sales summary (orders)", product_listing: "Product list", stock_on_hand: "Stock on hand (inventory)" };
+const TYPE: Record<string, string> = { sales_summary: "Sales summary (orders)", product_listing: "Product list", stock_on_hand: "Stock on hand (inventory)",
+  instamart_sales: "Sales report", instamart_catalog: "Catalog (images, MRP, HSN)", sales_insights: "Sales dashboard (SOV, market share)",
+  ads_campaigns: "Ad campaigns", ads_daily: "Daily campaign performance", ads_keywords: "Ad keywords", ads_breakdown: "Ad breakdown (keyword, product, city)",
+  listing_seo: "Listing SEO", search_seo: "Search SEO" };
 
 function ReportsView({ brandId, platform, meta, version }: { brandId: string; platform: string; meta: SellerMeta; version: number }) {
   const [reports, setReports] = useState<Report[] | null>(null);
@@ -32,7 +35,7 @@ function ReportsView({ brandId, platform, meta, version }: { brandId: string; pl
       {msg && <p className="rounded-lg border px-3 py-2 text-xs" style={{ borderColor: "var(--border)" }}>{msg}</p>}
       <div className="overflow-x-auto rounded-card border" style={{ borderColor: "var(--border)", background: "var(--surface)" }}>
         <table className="w-full min-w-[900px] text-[12px]">
-          <thead><tr style={{ color: "var(--muted)" }}>{["Synced at", "Report", "Blinkit range", "Data period", "Rows imported", "Status", "Trigger", ""].map((h) => <th key={h} className="whitespace-nowrap px-3 py-2.5 text-left font-medium">{h}</th>)}</tr></thead>
+          <thead><tr style={{ color: "var(--muted)" }}>{["Synced at", "Report", "Report range", "Data period", "Rows imported", "Status", "Trigger", ""].map((h) => <th key={h} className="whitespace-nowrap px-3 py-2.5 text-left font-medium">{h}</th>)}</tr></thead>
           <tbody>{reports?.map((r) => (
             <tr key={r.id} className="border-t align-top" style={{ borderColor: "var(--border)" }}>
               <td className="whitespace-nowrap px-3 py-2">{new Date(r.createdAt).toLocaleString()}</td>

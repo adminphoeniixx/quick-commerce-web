@@ -6,6 +6,7 @@ import { ArrowLeft } from "lucide-react";
 import { apiGet, apiPost, apiDelete, ApiError } from "@/lib/client/api";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { Field, SubmitButton, Alert } from "@/components/auth/ui";
+import { BrandNames } from "@/components/BrandNames";
 import { PageHeader } from "@/components/PageHeader";
 
 interface Sess { id: string; createdAt: string; expiresAt: string; }
@@ -35,7 +36,9 @@ export default function SecurityPage() {
 
   return (
     <div className="max-w-[720px]">
-      <PageHeader title="Security" subtitle={<>Signed in as {me?.user.email}. Change your password and manage active sessions.</>} />
+      <PageHeader title="Settings" subtitle={<>Signed in as {me?.user.email}. Change the brand name, your password and active sessions.</>} />
+
+      <BrandNames />
 
       <section className="rounded-card border p-5" style={{ borderColor: "var(--border)", background: "var(--surface)" }}>
         <h2 className="mb-4 text-[15px] font-semibold">Change password</h2>

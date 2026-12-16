@@ -53,7 +53,7 @@ export const GET = handler(async (req, ctx: { params: { id: string } }) => {
   } else {
     phase = job.status === "SUCCESS" ? "done" : "failed";
     activity = job.status !== "SUCCESS" ? (job.error ?? "Sync failed") : seoOnly ? "Finished: SEO data updated"
-      : `Finished: ${job.rowsIngested.toLocaleString("en-IN")} ${isAds ? "ad rows" : "order lines"} updated`;
+      : `Finished: ${job.rowsIngested.toLocaleString("en-IN")} ${isAds ? "ad rows" : c.platform.slug === "instamart" ? "rows" : "order lines"} updated`;
   }
 
   const scope = { brandId: c.brandId, platformId: c.platformId };
@@ -77,6 +77,6 @@ export const GET = handler(async (req, ctx: { params: { id: string } }) => {
     elapsedSeconds: job?.startedAt ? Math.round(((job.finishedAt ?? new Date()).getTime() - job.startedAt.getTime()) / 1000) : svc?.elapsedSeconds ?? 0,
     steps: svc?.steps.map((s) => ({ label: s.label, status: s.status, error: s.error, seconds: s.startedAt ? Math.round((s.finishedAt ?? Date.now() / 1000) - s.startedAt) : null })) ?? [],
     reports: reports.map((r) => ({ label: REPORT_LABELS[r.reportType] ?? `Sales report · ${r.rangeLabel}`, status: r.status, rows: r.rowsImported, error: r.error })),
-    totals, connectionStatus: c.status, liveView: svc?.status === "running",
+    totals, platform: { slug: c.platform.slug, name: c.platform.name }, connectionStatus: c.status, liveView: svc?.status === "running",
   });
 });

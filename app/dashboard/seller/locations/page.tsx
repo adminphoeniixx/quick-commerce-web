@@ -408,7 +408,7 @@ function LocationsTabs(ctx: { brandId: string; platform: string; meta: SellerMet
 
 export default function SellerLocationsPage() {
   return (
-    <SellerShell title="Locations" subtitle="Every city and dark store you sell in: on Blinkit which products are live, inactive or ready to launch; on Instamart the sales of each dark store.">
+    <SellerShell title="Locations" subtitle={(p) => p === "instamart" ? "Sales of every city and dark store you sell in." : "Every city and dark store you sell in, and which products are live, inactive or ready to launch."}>
       {(ctx) => <LocationsTabs {...ctx} />}
     </SellerShell>
   );

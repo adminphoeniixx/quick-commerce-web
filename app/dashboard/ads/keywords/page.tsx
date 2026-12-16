@@ -41,5 +41,5 @@ function KeywordsView({ query, version, platform }: AdsCtx) {
 }
 
 export default function AdsKeywordsPage() {
-  return <AdsShell title="Keywords" subtitle="Search keyword performance (Blinkit Ads) or search queries (Instamart Ads) across campaigns.">{(ctx) => <KeywordsView {...ctx} />}</AdsShell>;
+  return <AdsShell title="Keywords" subtitle={(p) => p === "instamart-ads" ? "What shoppers searched when your ads showed, across campaigns." : "Search keyword performance across campaigns."}>{(ctx) => <KeywordsView {...ctx} />}</AdsShell>;
 }

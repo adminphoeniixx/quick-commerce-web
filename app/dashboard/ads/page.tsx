@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { AdsShell, Kpi, type Metrics, inr, roasText, pctText, StatusPill, TYPE_LABEL, type AdsCtx } from "@/components/ads/AdsShell";
+import { AdsShell, Kpi, type Metrics, inr, sellerName, adsColor, roasText, pctText, StatusPill, TYPE_LABEL, type AdsCtx } from "@/components/ads/AdsShell";
 import { AdsTrend } from "@/components/ads/AdsTrend";
 import { Card } from "@/components/Card";
 import { apiGet, ApiError } from "@/lib/client/api";
@@ -17,14 +17,14 @@ interface Overview {
   topCampaigns: Campaign[]; topKeywords: Keyword[];
 }
 
-function OverviewView({ query, version }: AdsCtx) {
+function OverviewView({ query, version, platform }: AdsCtx) {
   const [d, setD] = useState<Overview | null>(null);
   const [error, setError] = useState("");
   useEffect(() => { setError(""); apiGet<Overview>(`/api/ads/overview?${query}`).then(setD).catch((e) => setError(e instanceof ApiError ? e.message : "Could not load ads")); }, [query, version]);
   if (error) return <p className="text-sm" style={{ color: "var(--crit)" }}>{error}</p>;
   if (!d) return <p className="py-8 text-center text-sm" style={{ color: "var(--muted)" }}>Loading…</p>;
   if (d.empty) return <p className="py-8 text-center text-sm" style={{ color: "var(--muted)" }}>No ad performance synced yet.</p>;
-  const k = d.kpis;
+  const k = d.kpis, seller = sellerName(platform);
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-8">
@@ -35,9 +35,9 @@ function OverviewView({ query, version }: AdsCtx) {
         <Kpi label="Add to carts" value={fmtN(k.atc)} sub={`${inr(k.costPerAtc)} per ATC · ${pctText(k.atcRate, 2)} of impressions`} />
         <Kpi label="Units sold (ads)" value={fmtN(k.qty)} />
         <Kpi label="New users acquired" value={fmtN(k.newUsers)} />
-        <Kpi label="TACoS" value={pctText(d.seller.tacos)} sub={d.seller.gmv ? `ad spend ÷ ${inr(d.seller.gmv)} Blinkit sales · ads drove ${pctText(d.seller.adSalesShare)}` : "needs Blinkit seller sales"} />
+        <Kpi label="TACoS" value={pctText(d.seller.tacos)} sub={d.seller.gmv ? `ad spend ÷ ${inr(d.seller.gmv)} ${seller} sales · ads drove ${pctText(d.seller.adSalesShare)}` : `no ${seller} order data to compare with`} />
       </div>
-      <AdsTrend data={d.trend} withSeller={d.seller.gmv > 0} subtitle="Daily spend (bars), ad-attributed sales and total Blinkit seller sales (lines)" />
+      <AdsTrend data={d.trend} withSeller={d.seller.gmv > 0} platformLabel={seller} color={adsColor(platform)} subtitle={d.seller.gmv > 0 ? `Daily spend (bars), ad-attributed sales and total ${seller} seller sales (lines)` : "Daily spend (bars) and ad-attributed sales (line)"} />
       <div className="grid gap-4 lg:grid-cols-2">
         <Card title="Top campaigns" subtitle="By spend in the period" right={<Link href="/dashboard/ads/campaigns" className="text-xs font-semibold" style={{ color: "var(--accent)" }}>All campaigns →</Link>}>
           <div className="overflow-x-auto"><table className="w-full min-w-[420px] text-[12px]"><thead><tr style={{ color: "var(--muted)" }}><th className="py-1.5 text-left font-medium">Campaign</th><th className="text-right font-medium">Spend</th><th className="text-right font-medium">Sales</th><th className="text-right font-medium">ROAS</th></tr></thead>
@@ -61,11 +61,11 @@ function OverviewView({ query, version }: AdsCtx) {
             <td className="tnum text-right">{pctText(k.spend ? t.spend / k.spend : null)}</td><td className="tnum text-right">{fmtN(t.impressions)}</td><td className="tnum text-right">{fmtN(t.atc)}</td>
             <td className="tnum text-right">{inr(t.sales)}</td><td className="tnum text-right font-semibold">{roasText(t.roas)}</td></tr>)}</tbody></table></div>
       </Card>
-      <p className="text-[11px]" style={{ color: "var(--muted)" }}>Figures come from your Blinkit Ads account ({d.range.from} – {d.range.to}, IST). Direct sales are the advertised products; halo (indirect) sales are other products of your brand bought after the ad. Blinkit refreshes yesterday&apos;s numbers during the day, so the latest day can change on the next sync.</p>
+      <p className="text-[11px]" style={{ color: "var(--muted)" }}>Figures come from your {seller} Ads account ({d.range.from} – {d.range.to}, IST). Direct sales are the advertised products; halo (indirect) sales are other products of your brand bought after the ad. {seller} refreshes yesterday&apos;s numbers during the day, so the latest day can change on the next sync.</p>
     </div>
   );
 }
 
 export default function AdsOverviewPage() {
-  return <AdsShell title="Blinkit Ads" subtitle="Spend, attributed sales, ROAS, keywords and campaigns from your Blinkit Ads account.">{(ctx) => <OverviewView {...ctx} />}</AdsShell>;
+  return <AdsShell title={(p) => `${sellerName(p)} Ads`} subtitle={(p) => `Spend, attributed sales, ROAS, keywords and campaigns from your ${sellerName(p)} Ads account.`}>{(ctx) => <OverviewView {...ctx} />}</AdsShell>;
 }

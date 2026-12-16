@@ -7,7 +7,7 @@ import { Card } from "@/components/Card";
 import { apiGet, ApiError } from "@/lib/client/api";
 import { fmtINR, fmtN } from "@/lib/format";
 import { DateRangeFilter, type DateSelection } from "@/components/seller/DateRangeFilter";
-import { platformName } from "@/lib/platforms";
+import { platformColor, platformName } from "@/lib/platforms";
 import { AdsSummary } from "@/components/ads/AdsSummary";
 import type { Channel } from "@/lib/types";
 
@@ -38,7 +38,7 @@ function Kpi({ label, value, sub, comparison }: { label: string; value: string; 
 }
 
 // Ranked table with a single-hue share bar; values stay in text ink.
-function Breakdown({ title, rows, keyLabel }: { title: string; rows: Row[]; keyLabel: string }) {
+function Breakdown({ title, rows, keyLabel, color }: { title: string; rows: Row[]; keyLabel: string; color: string }) {
   return (
     <Card title={title}>
       {rows.length ? (
@@ -48,7 +48,7 @@ function Breakdown({ title, rows, keyLabel }: { title: string; rows: Row[]; keyL
             <tr key={r.key} className="border-t" style={{ borderColor: "var(--border)" }} title={`${r.key}: ${inr(r.gmv)} · ${(r.share * 100).toFixed(1)}% of sales`}>
               <td className="py-1.5 pr-2">
                 <div>{r.key}</div>
-                <div className="mt-1 h-1 rounded-full" style={{ background: "var(--surface-2)" }}><div className="h-1 rounded-full" style={{ width: `${Math.max(2, r.share * 100)}%`, background: "var(--blinkit)" }} /></div>
+                <div className="mt-1 h-1 rounded-full" style={{ background: "var(--surface-2)" }}><div className="h-1 rounded-full" style={{ width: `${Math.max(2, r.share * 100)}%`, background: color }} /></div>
               </td>
               <td className="tnum text-right">{inr(r.gmv)}</td><td className="tnum text-right">{fmtN(r.units)}</td><td className="tnum text-right">{fmtN(r.orders)}</td>
             </tr>))}</tbody>
@@ -122,10 +122,10 @@ function SalesView({ brandId, platform, meta, version }: { brandId: string; plat
           </div>
         </Card>
         <div className="grid gap-4 lg:grid-cols-2">
-          {data.source !== "daily" && <Breakdown title="Sales by customer city" keyLabel="City" rows={data.customerCities} />}
-          {data.source !== "daily" && <Breakdown title="Sales by customer state" keyLabel="State" rows={data.customerStates} />}
-          <Breakdown title="Sales by supply city (dark store region)" keyLabel="Supply city" rows={data.supplyCities} />
-          <Breakdown title="Sales by business category" keyLabel="Category" rows={data.categories} />
+          {data.source !== "daily" && <Breakdown title="Sales by customer city" keyLabel="City" color={platformColor(platform)} rows={data.customerCities} />}
+          {data.source !== "daily" && <Breakdown title="Sales by customer state" keyLabel="State" color={platformColor(platform)} rows={data.customerStates} />}
+          <Breakdown title="Sales by supply city (dark store region)" keyLabel="Supply city" color={platformColor(platform)} rows={data.supplyCities} />
+          <Breakdown title="Sales by business category" keyLabel="Category" color={platformColor(platform)} rows={data.categories} />
         </div>
         {data.source !== "daily" && <Card title="Order status" subtitle="All order lines in the period, including ones excluded from sales">
           <div className="flex flex-wrap gap-6 text-[13px]">{data.statuses.map((s) => (

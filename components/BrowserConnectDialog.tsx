@@ -129,7 +129,7 @@ export default function BrowserConnectDialog({ connectionId, platformName, platf
           <div className="mr-auto">
             <h2 className="font-semibold">{phase === "done" ? `${platformName} connected · syncing your data` : `Connect ${platformName}`}</h2>
             {phase === "done" ? (
-              <p className="text-xs" style={{ color: "var(--muted)" }}>{magicLink ? "QCP is pulling your ad account, every campaign, a year of daily performance and 30 days of keyword reports." : "QCP is pulling every sales report Blinkit offers plus your product list."} You can close this window; the sync keeps running in the background.</p>
+              <p className="text-xs" style={{ color: "var(--muted)" }}>{magicLink ? "QCP is pulling your ad account, every campaign, a year of daily performance and 30 days of keyword reports." : `QCP is pulling every sales report ${platformName} offers plus your product list.`} You can close this window; the sync keeps running in the background.</p>
             ) : magicLink ? <p className="text-xs" style={{ color: "var(--muted)" }}>
               1. In the window below click <b>Log In</b>, type your Blinkit Ads email and press <b>Request Sign in Link</b>. 2. Open the Blinkit email, right-click the sign-in button and copy the link. 3. Paste it in the box below. The link is used once and never stored; only the logged-in session is kept so QCP can pull your ad data on &quot;Sync now&quot;.
             </p> : <p className="text-xs" style={{ color: "var(--muted)" }}>
